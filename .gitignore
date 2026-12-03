@@ -1,0 +1,36 @@
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+vendor/
+
+# Logs & caches
+*.log
+.phpunit.result.cache
+.phpunit.cache/
+backend/bootstrap/cache/*.php
+!backend/bootstrap/cache/.gitignore
+backend/storage/logs/*.log
+
+# Build artifacts
+dist/
+backend/public/build/
+backend/public/hot
+backend/public/storage
+
+# Local tooling / agent notes
+AGENTS.md
+CLAUDE.md
+.claude/
+.codex/
+.cursor/
+.gemini/
