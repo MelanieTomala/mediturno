@@ -41,7 +41,7 @@ flowchart LR
 
 ## Definition of Done (global)
 
-- [ ] Todos los escenarios de `specs/*/spec.md` cubiertos por tests automatizados (prioridad PHPUnit en backend)
-- [ ] `php artisan test`, `./vendor/bin/pint --test` y `npm run test` en verde
-- [ ] Integridad ante reservas duplicadas, transacciones y cero N+1 verificados con PHPUnit sobre PostgreSQL
-- [ ] READMEs de backend y frontend actualizados
+- [x] Todos los escenarios de `specs/*/spec.md` cubiertos por tests automatizados (prioridad PHPUnit en backend)
+- [x] `php artisan test`, `./vendor/bin/pint --test` y `npm run test` en verde
+- [x] Integridad ante reservas duplicadas, transacciones y cero N+1 verificados con PHPUnit sobre PostgreSQL
+- [x] READMEs de backend y frontend actualizados
