@@ -1,0 +1,11 @@
+.git
+.gitignore
+mockups/
+docs/
+openspec/
+backend/vendor/
+backend/storage/logs/*.log
+backend/.env
+frontend/node_modules/
+frontend/dist/
+frontend/.env
