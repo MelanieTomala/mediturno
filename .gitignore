@@ -28,6 +28,7 @@ backend/public/hot
 backend/public/storage
 
 # Local tooling / agent notes
+ARTISAN_COMMANDS.md
 AGENTS.md
 CLAUDE.md
 .claude/

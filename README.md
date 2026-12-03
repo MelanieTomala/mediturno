@@ -14,7 +14,7 @@ Aplicación web académica para la gestión y reserva de citas médicas.
 ```
 .
 ├── backend/        # API REST en Laravel (arquitectura monolítica modular)
-├── frontend/       # SPA en React (fase F0)
+├── frontend/       # SPA en React (paciente, médico y admin)
 ├── docs/           # Requisitos, casos de uso, modelo de datos y contrato de API
 ├── openspec/       # Especificaciones OpenSpec y listas de tareas cronológicas
 └── docker-compose.yml
@@ -45,3 +45,15 @@ php artisan test
 - [Modelo de datos](docs/database.md)
 - [Contrato de API v1](docs/api.md)
 - [Plan de tareas OpenSpec](openspec/changes/add-mediturno-mvp/tasks.md)
+
+## Frontend
+
+Interfaz React 18 + Vite implementada en `frontend/`: catálogo público, autenticación, reserva y gestión de citas, agenda médica, panel administrativo y notificaciones.
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Abrir `http://localhost:5173` con la API en `http://localhost:8080/api/v1`. Más detalles y estado de verificación: [README del frontend](frontend/README.md).
