@@ -1,0 +1,67 @@
+<?php
+
+namespace App\Modules\Appointments\Resources;
+
+use App\Enums\AppointmentStatus;
+use App\Models\Appointment;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/**
+ * @mixin Appointment
+ */
+class AppointmentResource extends JsonResource
+{
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(Request $request): array
+    {
+        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $startsAt = $this->starts_at->copy()->setTimezone($tz);
+        $endsAt = $this->ends_at->copy()->setTimezone($tz);
+
+        $user = $request->user();
+        $isConfirmed = $this->status === AppointmentStatus::Confirmed;
+        $minHours = (int) config('mediturno.cancellation_min_hours', 2);
+        $withinPatientWindow = $startsAt->gte(CarbonImmutable::now($tz)->addHours($minHours));
+
+        $canCancel = $user !== null
+            && $isConfirmed
+            && $user->can('cancel', $this->resource)
+            && (! $user->isPatient() || $withinPatientWindow);
+
+        $canReschedule = $user !== null
+            && $isConfirmed
+            && $user->can('reschedule', $this->resource)
+            && (! $user->isPatient() || $withinPatientWindow);
+
+        return [
+            'id' => $this->id,
+            'status' => $this->status->value,
+            'starts_at' => $startsAt->toIso8601String(),
+            'ends_at' => $endsAt->toIso8601String(),
+            'reason' => $this->reason,
+            'patient' => [
+                'id' => $this->patient->id,
+                'name' => $this->patient->user->name,
+            ],
+            'doctor' => [
+                'id' => $this->doctor->id,
+                'name' => $this->doctor->user->name,
+            ],
+            'specialty' => [
+                'id' => $this->specialty->id,
+                'name' => $this->specialty->name,
+            ],
+            'cancelled_at' => $this->cancelled_at?->copy()->setTimezone($tz)->toIso8601String(),
+            'cancelled_by' => $this->cancelled_by,
+            'cancellation_reason' => $this->cancellation_reason,
+            'previous_starts_at' => $this->previous_starts_at?->copy()->setTimezone($tz)->toIso8601String(),
+            'reschedule_count' => (int) $this->reschedule_count,
+            'can_cancel' => $canCancel,
+            'can_reschedule' => $canReschedule,
+        ];
+    }
+}
