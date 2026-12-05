@@ -52,11 +52,24 @@ MEDITURNO_ALLOW_PATIENT_OVERLAP=false
 
 ### 3. Migrations & Seeders
 
-Run fresh migrations and populate the demo dataset (1 admin, 10 specialties, 20 doctors with weekly schedules, 50 patients, 200 appointments across statuses, and notifications):
+Run fresh migrations and populate the multi-tenant demo dataset (1 central `super_admin` + 2 independent demo clinics: `clinica-norte` and `clinica-sur`):
 
 ```bash
 php artisan migrate:fresh --seed
 ```
+
+#### Demo Accounts (password: `password`)
+
+- **Central Super Admin** (`/api/v1/central/*`, no `X-Tenant-Slug` header):
+  - `superadmin@mediturno.test`
+- **Clinic 1 — `clinica-norte`** (`X-Tenant-Slug: clinica-norte`, `cancellation_min_hours: 2`):
+  - Admin: `admin@mediturno.test`
+  - Doctor: `doctor@mediturno.test`
+  - Patient: `patient@mediturno.test`
+- **Clinic 2 — `clinica-sur`** (`X-Tenant-Slug: clinica-sur`, `cancellation_min_hours: 4`):
+  - Admin: `admin@clinicasur.test`
+  - Doctor: `doctor@clinicasur.test`
+  - Patient: `patient@clinicasur.test`
 
 ### 4. Start the Development Server
 
@@ -65,6 +78,7 @@ php artisan serve
 ```
 
 The API will be available at `http://127.0.0.1:8000/api/v1` (health check: `GET /api/v1/health`).
+All clinic endpoints require either the `X-Tenant-Slug: <slug>` header or a matching subdomain (`{slug}.<domain>`).
 
 ## Running Tests (PHPUnit)
 
@@ -97,6 +111,9 @@ php artisan test tests/Feature/AvailabilityTest.php tests/Feature/AppointmentsTe
 # Admin Dashboard, Occupancy, Users & Notifications
 php artisan test tests/Feature/AdminTest.php tests/Feature/NotificationsTest.php
 
+# Multi-Tenancy (Resolution, Cross-Tenant Isolation, Central Admin & Per-Tenant Rules)
+php artisan test tests/Feature/TenantResolutionTest.php tests/Feature/TenantIsolationTest.php tests/Feature/CentralTenantsTest.php tests/Feature/MultiTenantRulesAndConcurrencyTest.php
+
 # End-to-End Flow & Query Budget (Zero N+1)
 php artisan test tests/Feature/EndToEndAppointmentFlowTest.php tests/Feature/QueryBudgetTest.php
 ```
@@ -115,6 +132,7 @@ php artisan test tests/Feature/EndToEndAppointmentFlowTest.php tests/Feature/Que
 
 Domain modules live under `app/Modules/`:
 
+- `Tenancy` — `TenantContext`, fail-closed `TenantScope` & `BelongsToTenant`, `TenantSettingsResolver`, `ResolveTenant` & `EnsureTenantMatch` middleware, `GET /api/v1/tenant`, central `super_admin` auth & `/api/v1/central/*` tenant management
 - `Auth` — registration, login (`throttle:login`), logout, `/me`
 - `Users` — shared `UserResource`
 - `Specialties` — public catalog + admin CRUD/activation

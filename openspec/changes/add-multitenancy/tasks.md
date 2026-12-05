@@ -32,9 +32,9 @@ flowchart LR
 
 ## Definition of Done (global)
 
-- [ ] Aislamiento cross-tenant garantizado en doble capa (Global Scope fail-closed + PostgreSQL RLS) y probado con PHPUnit
-- [ ] Un token emitido para el Tenant A falla con `403 TENANT_MISMATCH` al usarse contra el Tenant B
-- [ ] Reglas configurables (`cancellation_min_hours`, `booking_max_days_ahead`, `allow_patient_overlap`, `timezone`) aplicadas por clínica
-- [ ] `super_admin` puede aprovisionar, configurar, suspender y reactivar clínicas desde `/central/tenants`
-- [ ] `php artisan test`, `./vendor/bin/pint --test`, `npm test`, `npm run lint` y `npm run build` en verde
-- [ ] `docs/database.md`, `docs/api.md`, `backend/README.md` y `frontend/README.md` actualizados
+- [x] Aislamiento cross-tenant garantizado en doble capa (Global Scope fail-closed + PostgreSQL RLS) y probado con PHPUnit
+- [x] Un token emitido para el Tenant A falla con `403 TENANT_MISMATCH` al usarse contra el Tenant B
+- [x] Reglas configurables (`cancellation_min_hours`, `booking_max_days_ahead`, `allow_patient_overlap`, `timezone`) aplicadas por clínica
+- [x] `super_admin` puede aprovisionar, configurar, suspender y reactivar clínicas desde `/central/tenants`
+- [x] `php artisan test`, `./vendor/bin/pint --test`, `npm test`, `npm run lint` y `npm run build` en verde
+- [x] `docs/database.md`, `docs/api.md`, `backend/README.md` y `frontend/README.md` actualizados

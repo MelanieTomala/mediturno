@@ -1,14 +1,18 @@
 # Contrato de API — MediTurno v1
 
-> Resultado de la tarea **B0.4**. Contrato compartido entre backend (Laravel) y frontend (React).
+> Resultado de la tarea **B0.4**, actualizado con soporte multi-tenant (**MB0.3**). Contrato compartido entre backend (Laravel) y frontend (React).
 > El frontend puede mockear estas respuestas con MSW mientras el backend se implementa.
 
 ## Convenciones generales
 
 - **Base URL:** `http://localhost:8080/api/v1` (puerto 8080 en desarrollo local)
 - **Formato:** JSON, claves en `snake_case`. Encabezados: `Accept: application/json`, `Content-Type: application/json`.
-- **Autenticación:** `Authorization: Bearer <token>` (Laravel Sanctum).
-- **Fechas:** ISO 8601 con offset de Ecuador, p. ej. `2026-12-07T08:00:00-05:00`. Fechas simples: `YYYY-MM-DD`. Horas: `HH:mm`.
+- **Resolución de Tenant (clínica):** todas las rutas de clínica (`/api/v1/*`, excepto `/api/v1/central/*`) requieren identificar la clínica activa en el siguiente orden de prioridad:
+  1. Encabezado HTTP `X-Tenant-Slug: <slug>` (prioritario en desarrollo local, pruebas y clientes API).
+  2. Subdominio del `Host` (`{slug}.<base-domain>`, p. ej. `clinica-norte.mediturno.com`), ignorando subdominios reservados (`www`, `api`, `admin`, `central`, `localhost`).
+- **Rutas centrales (`/api/v1/central/*`):** no utilizan `X-Tenant-Slug` ni resolución de subdominio; están reservadas exclusivamente al rol `super_admin`.
+- **Autenticación:** `Authorization: Bearer <token>` (Laravel Sanctum). Los tokens emitidos para un usuario de clínica solo son válidos en su propio tenant (`TENANT_MISMATCH` en caso contrario).
+- **Fechas:** ISO 8601 con el offset de la zona horaria del tenant (por defecto `America/Guayaquil`, p. ej. `2026-12-07T08:00:00-05:00`). Fechas simples: `YYYY-MM-DD`. Horas: `HH:mm`.
 - **Paginación:** `?page=1&per_page=15` (máx. 100). Respuesta:
 
 ```json
@@ -31,14 +35,46 @@
 
 | HTTP | Cuándo | `code` |
 |------|--------|--------|
+| 400 | Falta identificar el tenant en ruta de clínica | `TENANT_REQUIRED` |
 | 401 | Sin token o token inválido | `UNAUTHENTICATED` |
-| 403 | Rol o propiedad no autorizados; usuario inactivo | `FORBIDDEN`, `USER_INACTIVE` |
-| 404 | Recurso inexistente | `NOT_FOUND` |
+| 403 | Rol o propiedad no autorizados; usuario inactivo; tenant suspendido o token de otro tenant | `FORBIDDEN`, `USER_INACTIVE`, `TENANT_SUSPENDED`, `TENANT_MISMATCH` |
+| 404 | Recurso o tenant inexistente | `NOT_FOUND`, `TENANT_NOT_FOUND` |
 | 409 | Conflicto de horario | `SLOT_TAKEN`, `PATIENT_OVERLAP`, `SLOT_BLOCKED`, `SCHEDULE_CONFLICT` |
 | 422 | Validación o regla de negocio | `VALIDATION_ERROR`, `CANCELLATION_WINDOW_CLOSED`, `INVALID_STATUS_TRANSITION`, `SPECIALTY_INACTIVE` |
 | 429 | Demasiados intentos (login) | `TOO_MANY_REQUESTS` |
 
 ### Recursos comunes
+
+**TenantPublicResource**
+```json
+{
+  "id": 1,
+  "name": "Clínica Norte",
+  "slug": "clinica-norte",
+  "timezone": "America/Guayaquil",
+  "settings": {
+    "cancellation_min_hours": 2,
+    "booking_max_days_ahead": 60,
+    "allow_patient_overlap": false,
+    "slot_minutes": [15, 20, 30, 45, 60],
+    "branding": { "primary_color": "#696cff", "logo_url": null }
+  }
+}
+```
+
+**TenantResource** (panel central)
+```json
+{
+  "id": 1,
+  "name": "Clínica Norte",
+  "slug": "clinica-norte",
+  "status": "active",
+  "timezone": "America/Guayaquil",
+  "settings": { "cancellation_min_hours": 2, "booking_max_days_ahead": 60 },
+  "created_at": "2026-12-04T10:00:00-05:00",
+  "updated_at": "2026-12-04T10:00:00-05:00"
+}
+```
 
 **UserResource**
 ```json
@@ -76,7 +112,15 @@
 
 ---
 
-## 1. Autenticación
+## 0. Contexto de clínica (Tenant)
+
+### `GET /tenant` — público (requiere `X-Tenant-Slug` o subdominio)
+Devuelve la configuración pública y branding de la clínica resuelta.
+`200` → `TenantPublicResource` · `400 TENANT_REQUIRED` · `403 TENANT_SUSPENDED` · `404 TENANT_NOT_FOUND`
+
+---
+
+## 1. Autenticación (clínica)
 
 ### `POST /auth/register` — público
 ```json
@@ -245,17 +289,78 @@ Valores: `completed`, `no_show`. `200` · `403` · `422 INVALID_STATUS_TRANSITIO
 ### `PATCH /notifications/read-all` — autenticado
 `204`
 
+## 8. Administración central (`/api/v1/central/*`)
+
+Rutas sin resolución de tenant (`X-Tenant-Slug` no requerido). Excepto el login, exigen `Authorization: Bearer <token>` con rol `super_admin`.
+
+### Autenticación central
+
+#### `POST /central/auth/login` — público (throttle 5/min)
+```json
+{ "email": "superadmin@mediturno.test", "password": "secret123" }
+```
+Solo permite usuarios con rol `super_admin` (`tenant_id IS NULL`).
+`200` → `{ "token": "...", "user": UserResource }` · `401` · `403 USER_INACTIVE` · `429`
+
+#### `POST /central/auth/logout` — `super_admin`
+`204`
+
+### Gestión de clínicas (Tenants) — `super_admin`
+
+| Método | Ruta | Respuesta | Notas |
+|--------|------|-----------|-------|
+| GET | `/central/tenants?status=&search=&page=` | `200` paginado de `TenantResource` | Lista todas las clínicas |
+| POST | `/central/tenants` | `201` `{ "tenant": TenantResource, "admin": UserResource }` · `422` | Crea la clínica y su administrador inicial de forma atómica |
+| GET | `/central/tenants/{tenant}` | `200` `TenantResource` · `404` | Detalle de la clínica |
+| PUT | `/central/tenants/{tenant}` | `200` `TenantResource` · `422` | Actualiza `name`, `timezone`, `settings` |
+| PATCH | `/central/tenants/{tenant}/suspend` | `200` `TenantResource` | Cambia `status` a `suspended` (bloquea acceso inmediatamente con `403 TENANT_SUSPENDED`) |
+| PATCH | `/central/tenants/{tenant}/activate` | `200` `TenantResource` | Cambia `status` a `active` |
+
+Body `POST /central/tenants`:
+```json
+{
+  "name": "Clínica Norte",
+  "slug": "clinica-norte",
+  "timezone": "America/Guayaquil",
+  "settings": { "cancellation_min_hours": 4, "booking_max_days_ahead": 45 },
+  "admin": {
+    "name": "Admin Norte",
+    "email": "admin@clinicanorte.test",
+    "password": "secret123"
+  }
+}
+```
+> Slugs reservados (`www`, `api`, `admin`, `central`, `localhost`) son rechazados con `422`.
+
+### Métricas globales — `super_admin`
+
+#### `GET /central/metrics`
+```json
+{
+  "totals": {
+    "tenants": 5,
+    "active_tenants": 4,
+    "suspended_tenants": 1,
+    "users": 180,
+    "appointments": 920
+  }
+}
+```
+`200` · `403`
+
 ## Matriz de permisos
 
-| Recurso / acción | Visitante | Paciente | Médico | Admin |
-|------------------|:--:|:--:|:--:|:--:|
-| Catálogo (especialidades, médicos) | ✅ | ✅ | ✅ | ✅ |
-| Gestionar especialidades / médicos | — | — | perfil propio | ✅ |
-| Gestionar agenda y bloqueos | — | — | propia | ✅ |
-| Consultar disponibilidad | — | ✅ | ✅ | ✅ |
-| Reservar | — | ✅ | — | — |
-| Ver citas | — | propias | asignadas | todas |
-| Cancelar | — | propias (≥ 2 h) | asignadas (con motivo) | todas |
-| Reprogramar | — | propias (≥ 2 h) | — | todas |
-| Marcar `completed` / `no_show` | — | — | asignadas | todas |
-| Dashboard, ocupación, usuarios | — | — | — | ✅ |
+| Recurso / acción | Visitante | Paciente | Médico | Admin (clínica) | Super Admin (central) |
+|------------------|:--:|:--:|:--:|:--:|:--:|
+| Información pública del tenant (`GET /tenant`) | ✅ | ✅ | ✅ | ✅ | — |
+| Catálogo (especialidades, médicos) | ✅ | ✅ | ✅ | ✅ | — |
+| Gestionar especialidades / médicos | — | — | perfil propio | ✅ | — |
+| Gestionar agenda y bloqueos | — | — | propia | ✅ | — |
+| Consultar disponibilidad | — | ✅ | ✅ | ✅ | — |
+| Reservar | — | ✅ | — | — | — |
+| Ver citas | — | propias | asignadas | todas (su clínica) | — |
+| Cancelar | — | propias (≥ ventana) | asignadas (con motivo) | todas (su clínica) | — |
+| Reprogramar | — | propias (≥ ventana) | — | todas (su clínica) | — |
+| Marcar `completed` / `no_show` | — | — | asignadas | todas (su clínica) | — |
+| Dashboard, ocupación, usuarios de clínica | — | — | — | ✅ | — |
+| Gestión de clínicas (`/central/tenants*`) y métricas (`/central/metrics`) | — | — | — | — | ✅ |
