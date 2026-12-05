@@ -20,11 +20,11 @@ class DoctorsTest extends TestCase
         $pediatrics = Specialty::factory()->create(['name' => 'Pediatría']);
 
         $doctors = Doctor::factory()->count(12)->create();
-        $doctors->each(fn (Doctor $d) => $d->specialties()->attach([$cardio->id, $pediatrics->id]));
+        $doctors->each(fn (Doctor $d) => $d->syncSpecialties([$cardio->id, $pediatrics->id]));
 
         // Inactive doctor must not appear publicly
         $inactiveDoctor = Doctor::factory()->inactive()->create();
-        $inactiveDoctor->specialties()->attach($cardio->id);
+        $inactiveDoctor->syncSpecialties([$cardio->id]);
 
         DB::flushQueryLog();
         DB::enableQueryLog();
@@ -43,8 +43,8 @@ class DoctorsTest extends TestCase
                 'meta',
             ]);
 
-        // Constant query count (count + doctors + users + specialties), never proportional to 12 doctors.
-        $this->assertLessThanOrEqual(5, count($queries), 'Detected N+1 queries on GET /doctors');
+        // Constant query count (tenant + count + doctors + users + specialties), never proportional to 12 doctors.
+        $this->assertLessThanOrEqual(6, count($queries), 'Detected N+1 queries on GET /doctors');
         $this->assertArrayNotHasKey('email', $response->json('data.0'));
     }
 
@@ -123,7 +123,7 @@ class DoctorsTest extends TestCase
         $s1 = Specialty::factory()->create();
         $s2 = Specialty::factory()->create();
         $doctor = Doctor::factory()->create();
-        $doctor->specialties()->attach($s1->id);
+        $doctor->syncSpecialties([$s1->id]);
 
         $this->actingAs($admin, 'sanctum')
             ->putJson("/api/v1/doctors/{$doctor->id}", [
@@ -141,7 +141,7 @@ class DoctorsTest extends TestCase
         $doctorA = Doctor::factory()->create(['license_number' => 'MSP-11111']);
         $doctorB = Doctor::factory()->create();
         $specialty = Specialty::factory()->create();
-        $doctorA->specialties()->attach($specialty->id);
+        $doctorA->syncSpecialties([$specialty->id]);
 
         // Own profile: phone & bio updated, license_number ignored
         $this->actingAs($doctorA->user, 'sanctum')

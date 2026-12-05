@@ -41,7 +41,7 @@ class DatabaseSchemaTest extends TestCase
             'license_number' => 'MSP-10001',
             'phone' => '0991112222',
         ]);
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
 
         $schedule = Schedule::create([
             'doctor_id' => $doctor->id,
@@ -222,7 +222,7 @@ class DatabaseSchemaTest extends TestCase
             'user_id' => $doctorUser->id,
             'license_number' => 'MSP-20002',
         ]);
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
 
         $userA = User::create([
             'name' => 'Patient A',

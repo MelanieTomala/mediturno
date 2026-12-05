@@ -77,7 +77,7 @@ class AuthorizationMatrixTest extends TestCase
         $doctor = Doctor::factory()->create();
         $otherDoctor = Doctor::factory()->create();
         $specialty = Specialty::factory()->create();
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
 
         $schedule = Schedule::create([
             'doctor_id' => $doctor->id,

@@ -27,7 +27,7 @@ class EndToEndAppointmentFlowTest extends TestCase
         // Seed specialty, doctor, and schedule
         $specialty = Specialty::factory()->create(['name' => 'Cardiology']);
         $doctor = Doctor::factory()->create();
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
 
         Schedule::create([
             'doctor_id' => $doctor->id,

@@ -117,7 +117,7 @@ class AppointmentsTest extends TestCase
 
         // Inactive specialty -> 422 SPECIALTY_INACTIVE
         $inactiveSpecialty = Specialty::factory()->inactive()->create();
-        $doctor->specialties()->attach($inactiveSpecialty->id);
+        $doctor->specialties()->attach($inactiveSpecialty->id, ['tenant_id' => $doctor->tenant_id]);
 
         $this->actingAs($patient->user, 'sanctum')
             ->postJson('/api/v1/appointments', [
@@ -453,7 +453,7 @@ class AppointmentsTest extends TestCase
         ]);
 
         $doctorB = Doctor::factory()->create();
-        $doctorB->specialties()->attach($specialty->id);
+        $doctorB->syncSpecialties([$specialty->id]);
         Schedule::create([
             'doctor_id' => $doctorB->id,
             'weekday' => $dayTwo->dayOfWeek,
@@ -659,7 +659,7 @@ class AppointmentsTest extends TestCase
     ): array {
         $doctor = Doctor::factory()->create();
         $specialty = Specialty::factory()->create();
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
 
         Schedule::create([
             'doctor_id' => $doctor->id,

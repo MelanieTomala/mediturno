@@ -127,7 +127,7 @@ class AdminTest extends TestCase
 
         // Doctor 1: Monday 08:00-10:00 (30-min slots = 4 total slots)
         $doctorOne = Doctor::factory()->create();
-        $doctorOne->specialties()->attach($cardiology->id);
+        $doctorOne->syncSpecialties([$cardiology->id]);
         Schedule::create([
             'doctor_id' => $doctorOne->id,
             'weekday' => $monday->dayOfWeek,
@@ -138,7 +138,7 @@ class AdminTest extends TestCase
 
         // Doctor 2: Dermatology, Monday 08:00-09:00 (30-min slots = 2 total slots)
         $doctorTwo = Doctor::factory()->create();
-        $doctorTwo->specialties()->attach($dermatology->id);
+        $doctorTwo->syncSpecialties([$dermatology->id]);
         Schedule::create([
             'doctor_id' => $doctorTwo->id,
             'weekday' => $monday->dayOfWeek,

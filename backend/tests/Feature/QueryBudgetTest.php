@@ -32,7 +32,7 @@ class QueryBudgetTest extends TestCase
 
         foreach ($doctors as $index => $doctor) {
             $specialty = $specialties[$index % $specialties->count()];
-            $doctor->specialties()->attach($specialty->id);
+            $doctor->syncSpecialties([$specialty->id]);
 
             Schedule::create([
                 'doctor_id' => $doctor->id,

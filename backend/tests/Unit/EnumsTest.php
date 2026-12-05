@@ -10,7 +10,7 @@ class EnumsTest extends TestCase
 {
     public function test_role_values_match_expected_roles(): void
     {
-        $this->assertSame(['admin', 'doctor', 'patient'], Role::values());
+        $this->assertSame(['super_admin', 'admin', 'doctor', 'patient'], Role::values());
     }
 
     public function test_confirmed_appointment_can_transition_to_terminal_states(): void

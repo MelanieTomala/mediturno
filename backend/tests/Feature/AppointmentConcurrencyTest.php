@@ -47,6 +47,7 @@ class AppointmentConcurrencyTest extends TestCase
         try {
             DB::transaction(function () use ($patientB, $doctor, $specialty, $startsAt, $endsAt): void {
                 DB::table('appointments')->insert([
+                    'tenant_id' => $doctor->tenant_id,
                     'patient_id' => $patientB->id,
                     'doctor_id' => $doctor->id,
                     'specialty_id' => $specialty->id,
@@ -92,7 +93,7 @@ class AppointmentConcurrencyTest extends TestCase
         $targetDay = $now->addDays(2);
         $doctor = Doctor::factory()->create();
         $specialty = Specialty::factory()->create();
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
 
         Schedule::create([
             'doctor_id' => $doctor->id,
@@ -117,6 +118,7 @@ class AppointmentConcurrencyTest extends TestCase
             $injected = true;
 
             DB::table('appointments')->insert([
+                'tenant_id' => $doctor->tenant_id,
                 'patient_id' => $patientB->id,
                 'doctor_id' => $doctor->id,
                 'specialty_id' => $specialty->id,
@@ -140,6 +142,7 @@ class AppointmentConcurrencyTest extends TestCase
                 ->assertJsonPath('code', 'SLOT_TAKEN');
         } finally {
             Event::forget('eloquent.creating: '.Appointment::class);
+            Appointment::clearBootedModels();
         }
 
         // The losing transaction rolled back cleanly without leaving any duplicate or orphaned row.
@@ -157,7 +160,7 @@ class AppointmentConcurrencyTest extends TestCase
         $targetDay = $now->addDays(2);
         $doctor = Doctor::factory()->create();
         $specialty = Specialty::factory()->create();
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
 
         Schedule::create([
             'doctor_id' => $doctor->id,
@@ -192,6 +195,7 @@ class AppointmentConcurrencyTest extends TestCase
             $injected = true;
 
             DB::table('appointments')->insert([
+                'tenant_id' => $doctor->tenant_id,
                 'patient_id' => $patientB->id,
                 'doctor_id' => $doctor->id,
                 'specialty_id' => $specialty->id,
@@ -213,6 +217,7 @@ class AppointmentConcurrencyTest extends TestCase
                 ->assertJsonPath('code', 'SLOT_TAKEN');
         } finally {
             Event::forget('eloquent.updating: '.Appointment::class);
+            Appointment::clearBootedModels();
         }
 
         // Original appointment must remain completely intact after rollback.

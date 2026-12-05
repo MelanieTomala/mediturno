@@ -117,7 +117,7 @@ class NotificationsTest extends TestCase
         $targetDay = $now->addDays(2);
         $doctor = Doctor::factory()->create();
         $specialty = Specialty::factory()->create();
-        $doctor->specialties()->attach($specialty->id);
+        $doctor->syncSpecialties([$specialty->id]);
         $patient = Patient::factory()->create();
 
         Schedule::create([
