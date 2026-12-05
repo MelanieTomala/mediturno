@@ -17,22 +17,35 @@ import {
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth, homeForRole } from '@/features/auth/AuthProvider';
+import { useTenant } from '@/features/tenancy/TenantProvider';
+import { TenantSwitcher } from '@/features/tenancy/TenantSwitcher';
 import { Avatar, Button, roleLabels } from '@/components/ui';
 import { notificationsApi } from '@/api/notifications';
 import { date, now } from '@/lib/dates';
 
-export function Brand() {
+export function Brand({ to = '/', label }) {
+  const { tenant } = useTenant();
+  const displayName = label || tenant?.name || 'MediTurno';
+  const logoUrl = label ? null : tenant?.branding?.logo_url;
+
   return (
-    <Link className="brand" to="/">
-      <span className="brand-mark">
-        <HeartPulse size={24} />
-      </span>
-      MediTurno<span className="brand-dot">.</span>
+    <Link className="brand" to={to}>
+      {logoUrl ? (
+        <img className="brand-logo" src={logoUrl} alt={displayName} />
+      ) : (
+        <span className="brand-mark">
+          <HeartPulse size={24} />
+        </span>
+      )}
+      <span className="brand-name">{displayName}</span>
+      <span className="brand-dot">.</span>
     </Link>
   );
 }
+
 export function PublicLayout() {
   const { user } = useAuth();
+  const { tenant } = useTenant();
   return (
     <>
       <header className="public-header">
@@ -42,6 +55,7 @@ export function PublicLayout() {
           <NavLink to="/doctors">Nuestros médicos</NavLink>
         </nav>
         <div className="row">
+          <TenantSwitcher compact />
           {user ? (
             <Link className="button primary" to={homeForRole(user.role)}>
               Mi panel
@@ -63,12 +77,18 @@ export function PublicLayout() {
       </main>
       <footer className="public-footer">
         <Brand />
-        <span>Tu salud, a tu tiempo.</span>
-        <small>Proyecto académico · Datos ficticios · Ecuador</small>
+        <span>{tenant ? `${tenant.name} · Tu salud, a tu tiempo.` : 'Tu salud, a tu tiempo.'}</span>
+        <div className="row public-footer-meta">
+          <Link className="text-link" to="/central/login">
+            Portal central
+          </Link>
+          <small>Proyecto académico · Datos ficticios · Ecuador</small>
+        </div>
       </footer>
     </>
   );
 }
+
 const links = {
   patient: [
     ['/patient', 'Mi resumen', LayoutDashboard],
@@ -89,8 +109,10 @@ const links = {
     ['/admin/schedules', 'Horarios y bloqueos', Settings2],
   ],
 };
+
 export function AppLayout() {
   const { user, logout } = useAuth();
+  const { tenant } = useTenant();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -115,6 +137,8 @@ export function AppLayout() {
       navigate('/login', { replace: true });
     }
   };
+  const clinicName = tenant?.name || 'MediTurno';
+  const clinicTimezone = tenant?.timezone || 'America/Guayaquil';
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -157,6 +181,7 @@ export function AppLayout() {
           </NavLink>
         </nav>
         <div className="sidebar-bottom">
+          <TenantSwitcher />
           <div className="sidebar-tip">
             <HeartPulse size={25} />
             <strong>Un momento para tu salud</strong>
@@ -182,13 +207,13 @@ export function AppLayout() {
             </button>
             <div className="header-context">
               <span>
-                MediTurno <span className="muted">/ {roleLabels[user.role]}</span>
+                {clinicName} <span className="muted">/ {roleLabels[user.role]}</span>
               </span>
               <small>{date(now(), 'dddd, D [de] MMMM')}</small>
             </div>
           </div>
           <div className="row">
-            <span className="timezone-label">Ecuador · UTC−5</span>
+            <span className="timezone-label">{clinicTimezone}</span>
             <Link
               className="notification-button"
               to="/notifications"
@@ -212,8 +237,10 @@ export function AppLayout() {
           <Outlet />
         </main>
         <footer className="app-footer">
-          <small>© {now().year()} MediTurno · Tu salud, a tu tiempo</small>
-          <small>Ecuador continental</small>
+          <small>
+            © {now().year()} {clinicName} · MediTurno
+          </small>
+          <small>{clinicTimezone}</small>
         </footer>
       </div>
     </div>

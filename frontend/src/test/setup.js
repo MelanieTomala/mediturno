@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import { server } from './server';
+import { TIMEZONE, setSystemTimezone } from '@/lib/dates';
 
 window.scrollTo = vi.fn();
 HTMLDialogElement.prototype.showModal = function () {
@@ -15,6 +16,8 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   localStorage.clear();
+  sessionStorage.clear();
+  setSystemTimezone(TIMEZONE);
   vi.restoreAllMocks();
 });
 afterAll(() => server.close());

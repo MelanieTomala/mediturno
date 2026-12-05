@@ -15,7 +15,20 @@ npm run dev
 
 Abrir `http://localhost:5173`. El puerto es fijo para coincidir con CORS del backend. Usar el nombre `localhost`: si se accede por otra dirección, debe incluirse ese origen en `FRONTEND_URL` del backend.
 
-La variable opcional `VITE_API_URL` configura la URL completa de la API, incluido `/api/v1`. Sin `.env`, el cliente utiliza `http://localhost:8080/api/v1`. Las variables de Vite son públicas; no contienen secretos.
+La variable opcional `VITE_API_URL` configura la URL completa de la API, incluido `/api/v1`. Sin `.env`, el cliente utiliza `http://localhost:8080/api/v1`. La variable `VITE_DEFAULT_TENANT` define la clínica predeterminada en desarrollo local (por defecto `clinica-norte`). Las variables de Vite son públicas; no contienen secretos.
+
+## Configuración Multi-Tenant
+
+La SPA soporta múltiples clínicas independientes sobre la misma instancia de aplicación:
+
+- **Resolución de clínica (`src/lib/tenant.js`):** prioriza el subdominio del navegador (por ejemplo `clinica-norte.localhost` o `clinica-norte.mediturno.com`, ignorando subdominios reservados como `www`, `api`, `admin`, `central` y `localhost`), luego `localStorage` (`mediturno.tenant`) y finalmente `VITE_DEFAULT_TENANT`.
+- **Header `X-Tenant-Slug`:** el cliente Axios (`src/api/client.js`) inyecta `X-Tenant-Slug` automáticamente en todas las rutas de clínica y lo omite en rutas centrales (`/central/*`).
+- **Aislamiento de sesión y caché:** cada clínica almacena su token de forma aislada en `mediturno.token.<slug>` (y el portal central en `mediturno.token.central`). Cambiar de clínica limpia la caché de TanStack Query y recarga el branding (`name`, `primary_color`, `logo_url`) y la zona horaria (`timezone`).
+- **Selector rápido (`TenantSwitcher`):** en entorno local (`localhost`), el encabezado público y la barra lateral muestran un selector para alternar instantáneamente entre clínicas (`clinica-norte`, `clinica-sur` o cualquier slug personalizado).
+- **Clínicas demo sembradas:**
+  - `clinica-norte` — Clínica MediTurno Norte (`patient@mediturno.test`, `doctor@mediturno.test`, `admin@mediturno.test` / contraseña `password`).
+  - `clinica-sur` — Clínica MediTurno Sur (`patient.sur@mediturno.test`, `doctor.sur@mediturno.test`, `admin.sur@mediturno.test` / contraseña `password`).
+- **Portal Central (`super_admin`):** accesible en `/central/login` (credenciales demo: `superadmin@mediturno.test` / `password`), con panel de métricas globales (`/central`) y gestión de clínicas (`/central/tenants`: alta atómica de clínica + administrador inicial, configuración de reglas/branding y suspensión/activación).
 
 Para levantar la API existente, desde `backend/`:
 
@@ -27,15 +40,16 @@ Esto requiere que las dependencias, PostgreSQL y las migraciones del backend ya 
 
 ## Funcionalidades
 
-| Espacio        | Rutas                                                            | Operaciones                                                                  |
-| -------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Público        | `/`, `/specialties`, `/doctors`, `/doctors/:id`                  | Inicio, especialidades, búsqueda y paginación de médicos, perfil profesional |
-| Acceso         | `/login`, `/register`                                            | Login, registro de pacientes, validación local y errores del servidor        |
-| Paciente       | `/patient`, `/patient/book`, `/patient/appointments`             | Resumen, reserva guiada, próximas citas e historial                          |
-| Médico         | `/doctor`, `/doctor/schedules`                                   | Agenda diaria o de 7 días, franjas semanales, bloqueos                       |
-| Administración | `/admin`, `/admin/specialties`, `/admin/doctors`, `/admin/users` | Indicadores, CRUD del catálogo y usuarios, activación/desactivación          |
-| Administración | `/admin/appointments`, `/admin/schedules`, `/admin/occupancy`    | Citas globales, disponibilidad por profesional y reporte de ocupación        |
-| Cuenta         | `/profile`, `/notifications`, `/appointments/:id`                | Perfil, contraseña, notificaciones, detalle y acciones de cita               |
+| Espacio        | Rutas                                                            | Operaciones                                                                     |
+| -------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Público        | `/`, `/specialties`, `/doctors`, `/doctors/:id`                  | Inicio, especialidades, búsqueda y paginación de médicos, perfil profesional    |
+| Acceso         | `/login`, `/register`                                            | Login, registro de pacientes, validación local y errores del servidor           |
+| Paciente       | `/patient`, `/patient/book`, `/patient/appointments`             | Resumen, reserva guiada, próximas citas e historial                             |
+| Médico         | `/doctor`, `/doctor/schedules`                                   | Agenda diaria o de 7 días, franjas semanales, bloqueos                          |
+| Administración | `/admin`, `/admin/specialties`, `/admin/doctors`, `/admin/users` | Indicadores, CRUD del catálogo y usuarios, activación/desactivación             |
+| Administración | `/admin/appointments`, `/admin/schedules`, `/admin/occupancy`    | Citas globales, disponibilidad por profesional y reporte de ocupación           |
+| Cuenta         | `/profile`, `/notifications`, `/appointments/:id`                | Perfil, contraseña, notificaciones, detalle y acciones de cita                  |
+| Portal Central | `/central/login`, `/central`, `/central/tenants`                 | Acceso `super_admin`, métricas globales, alta, edición y suspensión de clínicas |
 
 Las citas se cancelan y reprograman desde su detalle. El paciente necesita al menos 2 horas de anticipación y los permisos `can_cancel` / `can_reschedule` del servidor. El médico debe proporcionar un motivo de cancelación; las acciones de atención e inasistencia aparecen una vez iniciada la cita. El servidor vuelve a validar cada operación.
 
@@ -67,7 +81,7 @@ npm run build
 
 También están disponibles `npm run test:watch`, `npm run format` y `npm run preview`.
 
-La suite prueba login de los tres roles, errores 422, registro, rutas protegidas, sesión vencida, selección y reserva de turno, conflictos 409, zona horaria, solapamiento de franjas, restricciones de cancelación, atención, bloqueos, administración y notificaciones. MSW está limitado a las pruebas: el frontend de desarrollo y producción siempre llama a la API configurada, sin datos simulados como respaldo.
+La suite prueba login de los tres roles, errores 422, registro, rutas protegidas, sesión vencida, selección y reserva de turno, conflictos 409, zona horaria, solapamiento de franjas, restricciones de cancelación, atención, bloqueos, administración, notificaciones, branding dinámico multi-tenant, pantallas de clínica suspendida/inexistente y flujo completo del portal central `super_admin`. MSW está limitado a las pruebas: el frontend de desarrollo y producción siempre llama a la API configurada, sin datos simulados como respaldo.
 
 ## Comprobación pendiente contra la API real
 

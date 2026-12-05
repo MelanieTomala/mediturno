@@ -8,6 +8,10 @@ const messages = {
   INVALID_STATUS_TRANSITION: 'La cita ya no permite ese cambio de estado.',
   USER_INACTIVE: 'Tu cuenta está inactiva. Comunícate con administración.',
   SPECIALTY_INACTIVE: 'Esta especialidad ya no está disponible para reservas.',
+  TENANT_REQUIRED: 'No se pudo identificar la clínica solicitada. Selecciona una clínica válida.',
+  TENANT_NOT_FOUND: 'No encontramos la clínica solicitada. Verifica la dirección o elige otra.',
+  TENANT_SUSPENDED: 'Esta clínica se encuentra suspendida temporalmente. Comunícate con soporte.',
+  TENANT_MISMATCH: 'Tu sesión pertenece a otra clínica. Inicia sesión nuevamente en esta clínica.',
 };
 export function parseApiError(error, setError) {
   const body = error?.response?.data;

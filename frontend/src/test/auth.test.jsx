@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { renderApp } from './render';
 import { server, base } from './server';
 import { makeUser } from './fixtures';
-import { TOKEN_KEY } from '@/api/client';
+import { getTokenKey } from '@/lib/tenant';
 
 describe('Authentication and role access', () => {
   it.each([
@@ -27,7 +27,7 @@ describe('Authentication and role access', () => {
     await user.click(screen.getByRole('button', { name: 'Iniciar sesión' }));
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
     expect(body).toEqual({ email: 'ana@example.com', password: 'password' });
-    expect(localStorage.getItem(TOKEN_KEY)).toBe('new-token');
+    expect(localStorage.getItem(getTokenKey('clinica-norte'))).toBe('new-token');
   });
   it('maps server validation to the email field', async () => {
     server.use(
@@ -79,6 +79,6 @@ describe('Authentication and role access', () => {
     expect(
       await screen.findByRole('heading', { name: 'Qué gusto verte de nuevo' }),
     ).toBeInTheDocument();
-    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(getTokenKey('clinica-norte'))).toBeNull();
   });
 });

@@ -138,7 +138,12 @@ export const statusLabels = {
   completed: 'Atendida',
   no_show: 'No asistió',
 };
-export const roleLabels = { patient: 'Paciente', doctor: 'Médico', admin: 'Administrador' };
+export const roleLabels = {
+  patient: 'Paciente',
+  doctor: 'Médico',
+  admin: 'Administrador',
+  super_admin: 'Super Admin',
+};
 export function Badge({ status, children }) {
   return (
     <span className={`badge ${status || ''}`}>
