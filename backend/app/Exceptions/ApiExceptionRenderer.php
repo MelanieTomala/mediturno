@@ -2,6 +2,7 @@
 
 namespace App\Exceptions;
 
+use App\Modules\Tenancy\Exceptions\MissingTenantContextException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,6 +34,11 @@ class ApiExceptionRenderer
 
         return match (true) {
             $e instanceof BusinessRuleException => $e->render(),
+
+            $e instanceof MissingTenantContextException => response()->json([
+                'message' => 'Tenant context is required for this operation.',
+                'code' => 'TENANT_CONTEXT_MISSING',
+            ], 500),
 
             $e instanceof ValidationException => response()->json([
                 'message' => $e->getMessage(),

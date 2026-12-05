@@ -4,6 +4,7 @@ namespace App\Modules\Appointments\Resources;
 
 use App\Enums\AppointmentStatus;
 use App\Models\Appointment;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -18,13 +19,15 @@ class AppointmentResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        /** @var TenantSettingsResolver $settings */
+        $settings = app(TenantSettingsResolver::class);
+        $tz = $settings->timezone();
         $startsAt = $this->starts_at->copy()->setTimezone($tz);
         $endsAt = $this->ends_at->copy()->setTimezone($tz);
 
         $user = $request->user();
         $isConfirmed = $this->status === AppointmentStatus::Confirmed;
-        $minHours = (int) config('mediturno.cancellation_min_hours', 2);
+        $minHours = $settings->cancellationMinHours();
         $withinPatientWindow = $startsAt->gte(CarbonImmutable::now($tz)->addHours($minHours));
 
         $canCancel = $user !== null

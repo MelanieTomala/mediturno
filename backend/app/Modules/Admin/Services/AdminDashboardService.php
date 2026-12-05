@@ -8,12 +8,14 @@ use App\Models\Doctor;
 use App\Models\Patient;
 use App\Models\Specialty;
 use App\Modules\Schedules\Services\SlotGenerator;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 
 class AdminDashboardService
 {
     public function __construct(
         private readonly SlotGenerator $slotGenerator,
+        private readonly TenantSettingsResolver $settings,
     ) {}
 
     /**
@@ -24,7 +26,7 @@ class AdminDashboardService
      */
     public function getDashboardMetrics(?string $from, ?string $to): array
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
         $now = CarbonImmutable::now($tz);
         $todayStart = $now->startOfDay();
         $todayEnd = $now->endOfDay();
@@ -74,7 +76,7 @@ class AdminDashboardService
      */
     public function getOccupancy(?string $from, ?string $to, ?int $specialtyId): array
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
         $now = CarbonImmutable::now($tz);
 
         $fromDate = $from !== null && $from !== ''

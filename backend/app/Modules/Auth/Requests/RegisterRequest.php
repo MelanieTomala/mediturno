@@ -3,6 +3,7 @@
 namespace App\Modules\Auth\Requests;
 
 use App\Models\User;
+use App\Modules\Tenancy\Services\TenantContext;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -26,6 +27,8 @@ class RegisterRequest extends FormRequest
      */
     public function rules(): array
     {
+        $tenantId = app(TenantContext::class)->id();
+
         return [
             'name' => ['required', 'string', 'max:120'],
             'email' => [
@@ -40,7 +43,12 @@ class RegisterRequest extends FormRequest
                 },
             ],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'document_number' => ['required', 'string', 'max:20', Rule::unique('patients', 'document_number')],
+            'document_number' => [
+                'required',
+                'string',
+                'max:20',
+                Rule::unique('patients', 'document_number')->where('tenant_id', $tenantId),
+            ],
             'birth_date' => ['nullable', 'date', 'before_or_equal:today'],
             'phone' => ['nullable', 'string', 'max:20'],
         ];

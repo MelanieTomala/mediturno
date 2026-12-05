@@ -5,6 +5,7 @@ namespace App\Modules\Notifications\Services;
 use App\Models\Appointment;
 use App\Models\Notification;
 use App\Models\User;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Log;
@@ -12,6 +13,10 @@ use Throwable;
 
 class NotificationService
 {
+    public function __construct(
+        private readonly TenantSettingsResolver $settings,
+    ) {}
+
     /**
      * Persists in-app notifications for both the patient and the doctor involved in an appointment event.
      * Failures are logged and never propagated so appointment transactions are never blocked.
@@ -27,7 +32,7 @@ class NotificationService
                 'specialty:id,name',
             ]);
 
-            $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+            $tz = $this->settings->timezone();
 
             $data = [
                 'appointment_id' => $appointment->id,
@@ -46,6 +51,7 @@ class NotificationService
 
             foreach ($recipientIds as $userId) {
                 Notification::create([
+                    'tenant_id' => $appointment->tenant_id,
                     'user_id' => $userId,
                     'type' => $type,
                     'data' => $data,
@@ -85,7 +91,7 @@ class NotificationService
     public function markAsRead(Notification $notification): Notification
     {
         if ($notification->read_at === null) {
-            $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+            $tz = $this->settings->timezone();
 
             $notification->update([
                 'read_at' => CarbonImmutable::now($tz),
@@ -97,7 +103,7 @@ class NotificationService
 
     public function markAllAsRead(User $user): void
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
 
         $user->notifications()
             ->unread()

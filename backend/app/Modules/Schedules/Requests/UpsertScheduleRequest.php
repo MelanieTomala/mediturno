@@ -4,6 +4,7 @@ namespace App\Modules\Schedules\Requests;
 
 use App\Models\Doctor;
 use App\Models\Schedule;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -33,7 +34,7 @@ class UpsertScheduleRequest extends FormRequest
             'weekday' => ['required', 'integer', 'between:0,6'],
             'start_time' => ['required', 'date_format:H:i'],
             'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
-            'slot_minutes' => ['required', 'integer', Rule::in(config('mediturno.slot_minutes', [15, 20, 30, 45, 60]))],
+            'slot_minutes' => ['required', 'integer', Rule::in(app(TenantSettingsResolver::class)->slotMinutes())],
         ];
     }
 }

@@ -3,6 +3,8 @@
 namespace App\Modules\Admin\Requests;
 
 use App\Models\User;
+use App\Modules\Tenancy\Services\TenantContext;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -29,10 +31,26 @@ class UpdateAdminUserRequest extends FormRequest
     {
         /** @var User $target */
         $target = $this->route('user');
+        $tenantId = app(TenantContext::class)->id();
 
         $rules = [
             'name' => ['sometimes', 'required', 'string', 'max:255'],
-            'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($target->id)],
+            'email' => [
+                'sometimes',
+                'required',
+                'email',
+                'max:255',
+                function (string $attribute, mixed $value, Closure $fail) use ($target): void {
+                    if (
+                        is_string($value)
+                        && User::whereRaw('lower(email) = ?', [mb_strtolower($value)])
+                            ->where('id', '!=', $target->id)
+                            ->exists()
+                    ) {
+                        $fail('The email has already been taken.');
+                    }
+                },
+            ],
             'password' => ['sometimes', 'nullable', 'string', 'min:8'],
         ];
 
@@ -44,7 +62,9 @@ class UpdateAdminUserRequest extends FormRequest
                 'required',
                 'string',
                 'max:30',
-                Rule::unique('patients', 'document_number')->ignore($patientId),
+                Rule::unique('patients', 'document_number')
+                    ->where('tenant_id', $tenantId)
+                    ->ignore($patientId),
             ];
             $rules['birth_date'] = ['sometimes', 'nullable', 'date', 'before:today'];
             $rules['phone'] = ['sometimes', 'nullable', 'string', 'max:30'];

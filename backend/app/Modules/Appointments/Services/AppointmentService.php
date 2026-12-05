@@ -11,6 +11,7 @@ use App\Models\Specialty;
 use App\Models\User;
 use App\Modules\Notifications\Services\NotificationService;
 use App\Modules\Schedules\Services\SlotGenerator;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\QueryException;
@@ -22,6 +23,7 @@ class AppointmentService
     public function __construct(
         private readonly SlotGenerator $slotGenerator,
         private readonly NotificationService $notificationService,
+        private readonly TenantSettingsResolver $settings,
     ) {}
 
     /**
@@ -29,7 +31,7 @@ class AppointmentService
      */
     public function listForUser(User $user, array $filters): LengthAwarePaginator
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
 
         $query = Appointment::query()
             ->with([
@@ -114,9 +116,9 @@ class AppointmentService
             );
         }
 
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
-        $maxDays = (int) config('mediturno.booking_max_days_ahead', 60);
-        $allowPatientOverlap = (bool) config('mediturno.allow_patient_overlap', false);
+        $tz = $this->settings->timezone();
+        $maxDays = $this->settings->bookingMaxDaysAhead();
+        $allowPatientOverlap = $this->settings->allowPatientOverlap();
 
         try {
             /** @var Appointment $appointment */
@@ -253,8 +255,8 @@ class AppointmentService
 
     public function cancel(User $actor, Appointment $appointment, ?string $reason): Appointment
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
-        $minHours = (int) config('mediturno.cancellation_min_hours', 2);
+        $tz = $this->settings->timezone();
+        $minHours = $this->settings->cancellationMinHours();
 
         /** @var Appointment $cancelled */
         $cancelled = DB::transaction(function () use ($actor, $appointment, $reason, $tz, $minHours): Appointment {
@@ -309,10 +311,10 @@ class AppointmentService
      */
     public function reschedule(User $actor, Appointment $appointment, array $data): Appointment
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
-        $minHours = (int) config('mediturno.cancellation_min_hours', 2);
-        $maxDays = (int) config('mediturno.booking_max_days_ahead', 60);
-        $allowPatientOverlap = (bool) config('mediturno.allow_patient_overlap', false);
+        $tz = $this->settings->timezone();
+        $minHours = $this->settings->cancellationMinHours();
+        $maxDays = $this->settings->bookingMaxDaysAhead();
+        $allowPatientOverlap = $this->settings->allowPatientOverlap();
 
         $oldStartsAt = null;
 
@@ -498,7 +500,7 @@ class AppointmentService
 
     public function updateStatus(User $actor, Appointment $appointment, AppointmentStatus $targetStatus): Appointment
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
 
         /** @var Appointment $updated */
         $updated = DB::transaction(function () use ($appointment, $targetStatus, $tz): Appointment {

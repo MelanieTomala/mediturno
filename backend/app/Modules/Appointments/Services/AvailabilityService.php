@@ -6,12 +6,14 @@ use App\Models\Appointment;
 use App\Models\BlockedSlot;
 use App\Models\Doctor;
 use App\Modules\Schedules\Services\SlotGenerator;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 
 class AvailabilityService
 {
     public function __construct(
         private readonly SlotGenerator $slotGenerator,
+        private readonly TenantSettingsResolver $settings,
     ) {}
 
     /**
@@ -21,7 +23,7 @@ class AvailabilityService
      */
     public function getAvailableSlots(Doctor $doctor, string $date): array
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
 
         $doctor->loadMissing(['user', 'schedules']);
 

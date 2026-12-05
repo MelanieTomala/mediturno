@@ -3,6 +3,7 @@
 namespace App\Modules\Schedules\Resources;
 
 use App\Models\BlockedSlot;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -16,7 +17,7 @@ class BlockedSlotResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = app(TenantSettingsResolver::class)->timezone();
 
         return [
             'id' => $this->id,

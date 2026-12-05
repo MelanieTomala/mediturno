@@ -22,13 +22,13 @@ class UserResource extends JsonResource
             'email' => $this->email,
             'role' => $this->role->value,
             'is_active' => $this->is_active,
-            'patient' => $this->patient ? [
+            'patient' => ! $this->isSuperAdmin() && $this->patient ? [
                 'id' => $this->patient->id,
                 'document_number' => $this->patient->document_number,
                 'birth_date' => $this->patient->birth_date?->format('Y-m-d'),
                 'phone' => $this->patient->phone,
             ] : null,
-            'doctor' => $this->doctor ? [
+            'doctor' => ! $this->isSuperAdmin() && $this->doctor ? [
                 'id' => $this->doctor->id,
                 'license_number' => $this->doctor->license_number,
                 'phone' => $this->doctor->phone,

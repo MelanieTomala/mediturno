@@ -2,6 +2,7 @@
 
 namespace App\Modules\Appointments\Requests;
 
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -18,8 +19,10 @@ class AvailabilityRequest extends FormRequest
      */
     public function rules(): array
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
-        $maxDays = (int) config('mediturno.booking_max_days_ahead', 60);
+        /** @var TenantSettingsResolver $settings */
+        $settings = app(TenantSettingsResolver::class);
+        $tz = $settings->timezone();
+        $maxDays = $settings->bookingMaxDaysAhead();
 
         return [
             'date' => [

@@ -3,6 +3,7 @@
 namespace App\Modules\Schedules\Services;
 
 use App\Models\Schedule;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -13,15 +14,19 @@ use Illuminate\Support\Collection;
  */
 class SlotGenerator
 {
+    public function __construct(
+        private readonly ?TenantSettingsResolver $settings = null,
+    ) {}
+
     /**
-     * Generates sorted [starts_at, ends_at) slots for the given date in system timezone.
+     * Generates sorted [starts_at, ends_at) slots for the given date in tenant timezone.
      *
      * @param  iterable<Schedule>  $schedules
      * @return list<array{starts_at: CarbonImmutable, ends_at: CarbonImmutable}>
      */
     public function generateForDate(iterable $schedules, CarbonInterface|string $date): array
     {
-        $timezone = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $timezone = $this->timezone();
         $targetDate = $date instanceof CarbonInterface
             ? CarbonImmutable::instance($date)->setTimezone($timezone)->startOfDay()
             : CarbonImmutable::parse($date, $timezone)->startOfDay();
@@ -65,7 +70,7 @@ class SlotGenerator
      */
     public function findMatchingSlot(iterable $schedules, CarbonInterface $startsAt): ?array
     {
-        $timezone = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $timezone = $this->timezone();
         $target = CarbonImmutable::instance($startsAt)->setTimezone($timezone);
 
         foreach ($this->generateForDate($schedules, $target) as $slot) {
@@ -75,6 +80,19 @@ class SlotGenerator
         }
 
         return null;
+    }
+
+    private function timezone(): string
+    {
+        if ($this->settings !== null) {
+            return $this->settings->timezone();
+        }
+
+        if (function_exists('app') && app()->bound(TenantSettingsResolver::class)) {
+            return app(TenantSettingsResolver::class)->timezone();
+        }
+
+        return (string) config('mediturno.timezone', 'America/Guayaquil');
     }
 
     private function combineDateAndTime(CarbonImmutable $date, string $time, string $timezone): CarbonImmutable

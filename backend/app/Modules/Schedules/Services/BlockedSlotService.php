@@ -6,18 +6,23 @@ use App\Exceptions\BusinessRuleException;
 use App\Models\Appointment;
 use App\Models\BlockedSlot;
 use App\Models\Doctor;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Validation\ValidationException;
 
 class BlockedSlotService
 {
+    public function __construct(
+        private readonly TenantSettingsResolver $settings,
+    ) {}
+
     /**
      * @return Collection<int, BlockedSlot>
      */
     public function listForDoctor(Doctor $doctor, ?string $from = null, ?string $to = null): Collection
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
 
         $fromBound = $from !== null && $from !== ''
             ? $this->parseDateBound($from, $tz, endOfDay: false)
@@ -45,7 +50,7 @@ class BlockedSlotService
      */
     public function create(Doctor $doctor, array $data): BlockedSlot
     {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
         $startsAt = CarbonImmutable::parse($data['starts_at'], $tz)->setTimezone($tz);
         $endsAt = CarbonImmutable::parse($data['ends_at'], $tz)->setTimezone($tz);
 

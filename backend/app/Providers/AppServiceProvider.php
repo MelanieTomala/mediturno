@@ -6,17 +6,20 @@ use App\Models\Appointment;
 use App\Models\BlockedSlot;
 use App\Models\Doctor;
 use App\Models\Notification;
+use App\Models\PersonalAccessToken;
 use App\Models\Schedule;
 use App\Modules\Appointments\Policies\AppointmentPolicy;
 use App\Modules\Doctors\Policies\DoctorPolicy;
 use App\Modules\Notifications\Policies\NotificationPolicy;
 use App\Modules\Schedules\Policies\SchedulePolicy;
+use App\Modules\Tenancy\Services\TenantContext;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -25,7 +28,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(TenantContext::class);
     }
 
     /**
@@ -34,6 +37,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         JsonResource::withoutWrapping();
+        Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
 
         Gate::policy(Appointment::class, AppointmentPolicy::class);
         Gate::policy(Schedule::class, SchedulePolicy::class);

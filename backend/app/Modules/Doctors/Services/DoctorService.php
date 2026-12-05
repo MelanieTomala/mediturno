@@ -70,7 +70,7 @@ class DoctorService
                 'is_active' => true,
             ]);
 
-            $doctor->specialties()->sync($data['specialty_ids']);
+            $doctor->syncSpecialties($data['specialty_ids']);
 
             return $doctor->load(['user:id,name,is_active', 'specialties:id,name']);
         });
@@ -99,7 +99,7 @@ class DoctorService
                 }
 
                 if (array_key_exists('specialty_ids', $data)) {
-                    $doctor->specialties()->sync($data['specialty_ids']);
+                    $doctor->syncSpecialties($data['specialty_ids']);
                 }
             } else {
                 $doctorFields = array_intersect_key($data, array_flip(['phone', 'bio']));

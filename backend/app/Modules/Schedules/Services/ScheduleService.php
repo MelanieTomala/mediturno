@@ -6,6 +6,7 @@ use App\Exceptions\BusinessRuleException;
 use App\Models\Appointment;
 use App\Models\Doctor;
 use App\Models\Schedule;
+use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as SupportCollection;
@@ -15,6 +16,7 @@ class ScheduleService
 {
     public function __construct(
         private readonly SlotGenerator $slotGenerator,
+        private readonly TenantSettingsResolver $settings,
     ) {}
 
     /**
@@ -125,7 +127,7 @@ class ScheduleService
         Schedule $originalSchedule,
         SupportCollection $resultingSchedules,
     ): void {
-        $tz = (string) config('mediturno.timezone', 'America/Guayaquil');
+        $tz = $this->settings->timezone();
 
         $futureAppointments = Appointment::query()
             ->confirmed()
