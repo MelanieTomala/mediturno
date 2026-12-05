@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Modules\Tenancy\Traits\BelongsToTenant;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,12 +11,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Specialty extends Model
 {
-    use HasFactory;
+    use BelongsToTenant, HasFactory;
 
     /**
      * @var list<string>
      */
     protected $fillable = [
+        'tenant_id',
         'name',
         'description',
         'is_active',
@@ -33,7 +35,8 @@ class Specialty extends Model
 
     public function doctors(): BelongsToMany
     {
-        return $this->belongsToMany(Doctor::class, 'doctor_specialty');
+        return $this->belongsToMany(Doctor::class, 'doctor_specialty')
+            ->withPivot('tenant_id');
     }
 
     public function appointments(): HasMany

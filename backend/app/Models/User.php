@@ -3,9 +3,12 @@
 namespace App\Models;
 
 use App\Enums\Role;
+use App\Modules\Tenancy\Scopes\UserTenantScope;
+use App\Modules\Tenancy\Services\TenantContext;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -20,12 +23,35 @@ class User extends Authenticatable
      * @var list<string>
      */
     protected $fillable = [
+        'tenant_id',
         'name',
         'email',
         'password',
         'role',
         'is_active',
     ];
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope(new UserTenantScope);
+
+        static::creating(function (User $user): void {
+            if ($user->role === Role::SuperAdmin) {
+                return;
+            }
+
+            if ($user->tenant_id !== null) {
+                return;
+            }
+
+            /** @var TenantContext $context */
+            $context = app(TenantContext::class);
+
+            if ($context->hasTenant()) {
+                $user->tenant_id = $context->id();
+            }
+        });
+    }
 
     /**
      * @var list<string>
@@ -48,6 +74,11 @@ class User extends Authenticatable
         ];
     }
 
+    public function tenant(): BelongsTo
+    {
+        return $this->belongsTo(Tenant::class);
+    }
+
     public function patient(): HasOne
     {
         return $this->hasOne(Patient::class);
@@ -66,6 +97,16 @@ class User extends Authenticatable
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
+    }
+
+    public function scopeWithoutTenantScope(Builder $query): Builder
+    {
+        return $query->withoutGlobalScope(UserTenantScope::class);
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return $this->role === Role::SuperAdmin;
     }
 
     public function isAdmin(): bool

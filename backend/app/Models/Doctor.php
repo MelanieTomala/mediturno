@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Modules\Tenancy\Traits\BelongsToTenant;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,12 +12,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Doctor extends Model
 {
-    use HasFactory;
+    use BelongsToTenant, HasFactory;
 
     /**
      * @var list<string>
      */
     protected $fillable = [
+        'tenant_id',
         'user_id',
         'license_number',
         'phone',
@@ -41,7 +43,24 @@ class Doctor extends Model
 
     public function specialties(): BelongsToMany
     {
-        return $this->belongsToMany(Specialty::class, 'doctor_specialty');
+        return $this->belongsToMany(Specialty::class, 'doctor_specialty')
+            ->withPivot('tenant_id');
+    }
+
+    /**
+     * Syncs specialties on the doctor_specialty pivot while stamping tenant_id.
+     *
+     * @param  list<int>  $specialtyIds
+     */
+    public function syncSpecialties(array $specialtyIds): void
+    {
+        $pivotData = [];
+
+        foreach ($specialtyIds as $specialtyId) {
+            $pivotData[(int) $specialtyId] = ['tenant_id' => $this->tenant_id];
+        }
+
+        $this->specialties()->sync($pivotData);
     }
 
     public function schedules(): HasMany

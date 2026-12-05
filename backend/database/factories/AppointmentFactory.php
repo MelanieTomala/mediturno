@@ -7,7 +7,9 @@ use App\Models\Appointment;
 use App\Models\Doctor;
 use App\Models\Patient;
 use App\Models\Specialty;
+use App\Models\Tenant;
 use App\Models\User;
+use App\Modules\Tenancy\Services\TenantContext;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -25,9 +27,10 @@ class AppointmentFactory extends Factory
             ->setTime(fake()->numberBetween(8, 16), fake()->randomElement([0, 30]));
 
         return [
-            'patient_id' => Patient::factory(),
-            'doctor_id' => Doctor::factory(),
-            'specialty_id' => Specialty::factory(),
+            'tenant_id' => fn () => app(TenantContext::class)->id() ?? Tenant::factory()->create()->id,
+            'patient_id' => fn (array $attributes) => Patient::factory()->create(['tenant_id' => $attributes['tenant_id']])->id,
+            'doctor_id' => fn (array $attributes) => Doctor::factory()->create(['tenant_id' => $attributes['tenant_id']])->id,
+            'specialty_id' => fn (array $attributes) => Specialty::factory()->create(['tenant_id' => $attributes['tenant_id']])->id,
             'starts_at' => $start,
             'ends_at' => $start->copy()->addMinutes(30),
             'status' => AppointmentStatus::Confirmed,
@@ -38,6 +41,11 @@ class AppointmentFactory extends Factory
             'previous_starts_at' => null,
             'reschedule_count' => 0,
         ];
+    }
+
+    public function forTenant(Tenant $tenant): static
+    {
+        return $this->state(fn () => ['tenant_id' => $tenant->id]);
     }
 
     public function cancelled(?User $by = null, ?string $reason = 'Cancelled by user'): static

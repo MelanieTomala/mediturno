@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Enums\AppointmentStatus;
+use App\Enums\TenantStatus;
 use App\Models\Appointment;
 use App\Models\BlockedSlot;
 use App\Models\Doctor;
@@ -10,32 +11,153 @@ use App\Models\Notification;
 use App\Models\Patient;
 use App\Models\Schedule;
 use App\Models\Specialty;
+use App\Models\Tenant;
 use App\Models\User;
+use App\Modules\Tenancy\Services\TenantContext;
 use Carbon\Carbon;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
     /**
-     * Seed the application's database with realistic academic demo data.
+     * Seed the application's database with multi-tenant academic demo data.
      *
-     * Demo accounts (password: "password"):
+     * Central account (password: "password"):
+     * - Super Admin: superadmin@mediturno.test
+     *
+     * Clinic 1 — clinica-norte (password: "password"):
      * - Admin:   admin@mediturno.test
      * - Doctor:  doctor@mediturno.test
      * - Patient: patient@mediturno.test
+     *
+     * Clinic 2 — clinica-sur (password: "password"):
+     * - Admin:   admin@clinicasur.test
+     * - Doctor:  doctor@clinicasur.test
+     * - Patient: patient@clinicasur.test
      */
     public function run(): void
     {
-        // 1. Admin
-        User::factory()->admin()->create([
-            'name' => 'Administrador MediTurno',
-            'email' => 'admin@mediturno.test',
+        // Central platform super administrator (tenant_id = null)
+        User::factory()->superAdmin()->create([
+            'name' => 'Super Admin MediTurno',
+            'email' => 'superadmin@mediturno.test',
         ]);
 
-        // 2. Specialties (10)
+        /** @var TenantContext $tenantContext */
+        $tenantContext = app(TenantContext::class);
+
+        $norte = Tenant::create([
+            'name' => 'Clínica MediTurno Norte',
+            'slug' => 'clinica-norte',
+            'status' => TenantStatus::Active,
+            'timezone' => 'America/Guayaquil',
+            'settings' => [
+                'cancellation_min_hours' => 2,
+                'booking_max_days_ahead' => 60,
+                'allow_patient_overlap' => false,
+                'slot_minutes' => [15, 20, 30, 45, 60],
+                'branding' => [
+                    'primary_color' => '#696cff',
+                    'logo_url' => null,
+                ],
+            ],
+        ]);
+
+        $sur = Tenant::create([
+            'name' => 'Clínica MediTurno Sur',
+            'slug' => 'clinica-sur',
+            'status' => TenantStatus::Active,
+            'timezone' => 'America/Guayaquil',
+            'settings' => [
+                'cancellation_min_hours' => 4,
+                'booking_max_days_ahead' => 45,
+                'allow_patient_overlap' => false,
+                'slot_minutes' => [15, 20, 30, 45, 60],
+                'branding' => [
+                    'primary_color' => '#0f766e',
+                    'logo_url' => null,
+                ],
+            ],
+        ]);
+
+        $tenantContext->runFor($norte, function () use ($norte): void {
+            $this->seedClinic(
+                tenant: $norte,
+                adminEmail: 'admin@mediturno.test',
+                adminName: 'Administrador Clínica Norte',
+                doctorEmail: 'doctor@mediturno.test',
+                doctorName: 'Dr. Luis Mena',
+                doctorLicense: 'MSP-100001',
+                patientEmail: 'patient@mediturno.test',
+                patientName: 'Ana Torres',
+                patientDocument: '0912345678',
+                specialtyCount: 10,
+                doctorCount: 20,
+                patientCount: 50,
+                distribution: [
+                    AppointmentStatus::Confirmed->value => 90,
+                    AppointmentStatus::Cancelled->value => 30,
+                    AppointmentStatus::Completed->value => 60,
+                    AppointmentStatus::NoShow->value => 20,
+                ],
+                blockedSlotDoctors: 5,
+                notificationLimit: 10,
+            );
+        });
+
+        $tenantContext->runFor($sur, function () use ($sur): void {
+            $this->seedClinic(
+                tenant: $sur,
+                adminEmail: 'admin@clinicasur.test',
+                adminName: 'Administrador Clínica Sur',
+                doctorEmail: 'doctor@clinicasur.test',
+                doctorName: 'Dra. Sofía Paredes',
+                doctorLicense: 'MSP-200001',
+                patientEmail: 'patient@clinicasur.test',
+                patientName: 'Carlos Vega',
+                patientDocument: '0923456789',
+                specialtyCount: 5,
+                doctorCount: 5,
+                patientCount: 10,
+                distribution: [
+                    AppointmentStatus::Confirmed->value => 14,
+                    AppointmentStatus::Cancelled->value => 4,
+                    AppointmentStatus::Completed->value => 9,
+                    AppointmentStatus::NoShow->value => 3,
+                ],
+                blockedSlotDoctors: 2,
+                notificationLimit: 6,
+            );
+        });
+    }
+
+    /**
+     * @param  array<string, int>  $distribution
+     */
+    private function seedClinic(
+        Tenant $tenant,
+        string $adminEmail,
+        string $adminName,
+        string $doctorEmail,
+        string $doctorName,
+        string $doctorLicense,
+        string $patientEmail,
+        string $patientName,
+        string $patientDocument,
+        int $specialtyCount,
+        int $doctorCount,
+        int $patientCount,
+        array $distribution,
+        int $blockedSlotDoctors,
+        int $notificationLimit,
+    ): void {
+        // 1. Clinic admin
+        User::factory()->admin()->forTenant($tenant)->create([
+            'name' => $adminName,
+            'email' => $adminEmail,
+        ]);
+
+        // 2. Specialties
         $specialtyCatalog = [
             ['name' => 'Medicina General', 'description' => 'Atención primaria y prevención integral.'],
             ['name' => 'Cardiología', 'description' => 'Diagnóstico y control del sistema cardiovascular.'],
@@ -49,33 +171,37 @@ class DatabaseSeeder extends Seeder
             ['name' => 'Psicología', 'description' => 'Acompañamiento emocional y salud mental.'],
         ];
 
-        $specialties = collect($specialtyCatalog)->map(
-            fn (array $item) => Specialty::create($item)
+        $specialties = collect(array_slice($specialtyCatalog, 0, $specialtyCount))->map(
+            fn (array $item) => Specialty::create([
+                'tenant_id' => $tenant->id,
+                ...$item,
+            ])
         );
 
-        // 3. Doctors (20) with specialties, weekly schedules and sample blocked slots
-        $demoDoctorUser = User::factory()->doctor()->create([
-            'name' => 'Dr. Luis Mena',
-            'email' => 'doctor@mediturno.test',
+        // 3. Doctors with specialties, weekly schedules, and sample blocked slots
+        $demoDoctorUser = User::factory()->doctor()->forTenant($tenant)->create([
+            'name' => $doctorName,
+            'email' => $doctorEmail,
         ]);
 
         $doctors = collect([
-            Doctor::factory()->for($demoDoctorUser)->create([
-                'license_number' => 'MSP-100001',
+            Doctor::factory()->forTenant($tenant)->for($demoDoctorUser)->create([
+                'license_number' => $doctorLicense,
                 'bio' => 'Especialista en Medicina General y Cardiología con 12 años de experiencia.',
             ]),
-        ])->merge(Doctor::factory()->count(19)->create());
+        ])->merge(Doctor::factory()->forTenant($tenant)->count(max(0, $doctorCount - 1))->create());
 
-        $doctors->each(function (Doctor $doctor, int $index) use ($specialties): void {
+        $doctors->each(function (Doctor $doctor, int $index) use ($tenant, $specialties, $blockedSlotDoctors): void {
             $assigned = $index === 0
                 ? $specialties->take(2)
-                : $specialties->random(rand(1, 2));
+                : $specialties->random(rand(1, min(2, $specialties->count())));
 
-            $doctor->specialties()->sync($assigned->pluck('id')->all());
+            $doctor->syncSpecialties($assigned->pluck('id')->all());
 
             // Monday (1) to Friday (5), 08:00-12:00 with 30-min slots
             for ($weekday = 1; $weekday <= 5; $weekday++) {
                 Schedule::create([
+                    'tenant_id' => $tenant->id,
                     'doctor_id' => $doctor->id,
                     'weekday' => $weekday,
                     'start_time' => '08:00:00',
@@ -84,9 +210,10 @@ class DatabaseSeeder extends Seeder
                 ]);
             }
 
-            if ($index < 5) {
+            if ($index < $blockedSlotDoctors) {
                 $blockStart = $this->nextWeekday(now()->addDays(15 + $index))->setTime(10, 0);
                 BlockedSlot::create([
+                    'tenant_id' => $tenant->id,
                     'doctor_id' => $doctor->id,
                     'starts_at' => $blockStart,
                     'ends_at' => $blockStart->copy()->addHours(2),
@@ -95,30 +222,22 @@ class DatabaseSeeder extends Seeder
             }
         });
 
-        // 4. Patients (50)
-        $demoPatientUser = User::factory()->patient()->create([
-            'name' => 'Ana Torres',
-            'email' => 'patient@mediturno.test',
+        // 4. Patients
+        $demoPatientUser = User::factory()->patient()->forTenant($tenant)->create([
+            'name' => $patientName,
+            'email' => $patientEmail,
         ]);
 
         $patients = collect([
-            Patient::factory()->for($demoPatientUser)->create([
-                'document_number' => '0912345678',
+            Patient::factory()->forTenant($tenant)->for($demoPatientUser)->create([
+                'document_number' => $patientDocument,
             ]),
-        ])->merge(Patient::factory()->count(49)->create());
+        ])->merge(Patient::factory()->forTenant($tenant)->count(max(0, $patientCount - 1))->create());
 
-        // 5. Appointments (200 across all statuses without violating unique partial index)
+        // 5. Appointments across all statuses without violating unique partial index
         $doctors = Doctor::with('specialties')->get();
         $usedConfirmedSlots = [];
-
-        $distribution = [
-            AppointmentStatus::Confirmed->value => 90,
-            AppointmentStatus::Cancelled->value => 30,
-            AppointmentStatus::Completed->value => 60,
-            AppointmentStatus::NoShow->value => 20,
-        ];
-
-        $demoNotificationsCreated = 0;
+        $notificationsCreated = 0;
 
         foreach ($distribution as $statusValue => $count) {
             $status = AppointmentStatus::from($statusValue);
@@ -131,12 +250,23 @@ class DatabaseSeeder extends Seeder
                 /** @var Specialty $specialty */
                 $specialty = $doctor->specialties->random();
 
-                $start = $this->pickSlot($doctor->id, $status, $usedConfirmedSlots);
-                $end = $start->copy()->addMinutes(30);
+                // Place two confirmed appointments today for the demo doctor so today's agenda is populated.
+                if ($status === AppointmentStatus::Confirmed && $i < 2) {
+                    $todaySlot = now()->setTime(9 + $i, 0, 0);
+                    $key = $doctor->id.'|'.$todaySlot->toIso8601String();
+                    $start = isset($usedConfirmedSlots[$key])
+                        ? $this->pickSlot($doctor->id, $status, $usedConfirmedSlots)
+                        : $todaySlot;
+                    $usedConfirmedSlots[$doctor->id.'|'.$start->toIso8601String()] = true;
+                } else {
+                    $start = $this->pickSlot($doctor->id, $status, $usedConfirmedSlots);
+                }
 
+                $end = $start->copy()->addMinutes(30);
                 $isCancelled = $status === AppointmentStatus::Cancelled;
 
                 $appointment = Appointment::create([
+                    'tenant_id' => $tenant->id,
                     'patient_id' => $patient->id,
                     'doctor_id' => $doctor->id,
                     'specialty_id' => $specialty->id,
@@ -151,8 +281,9 @@ class DatabaseSeeder extends Seeder
                     'reschedule_count' => 0,
                 ]);
 
-                if ($demoNotificationsCreated < 10) {
+                if ($notificationsCreated < $notificationLimit) {
                     Notification::create([
+                        'tenant_id' => $tenant->id,
                         'user_id' => $patient->user_id,
                         'type' => "appointment.{$status->value}",
                         'data' => [
@@ -160,9 +291,9 @@ class DatabaseSeeder extends Seeder
                             'doctor_id' => $doctor->id,
                             'starts_at' => $start->toIso8601String(),
                         ],
-                        'read_at' => $demoNotificationsCreated < 4 ? now() : null,
+                        'read_at' => $notificationsCreated < (int) floor($notificationLimit / 2) ? now() : null,
                     ]);
-                    $demoNotificationsCreated++;
+                    $notificationsCreated++;
                 }
             }
         }
