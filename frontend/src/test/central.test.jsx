@@ -5,15 +5,15 @@ import { http, HttpResponse } from 'msw';
 import { renderApp } from './render';
 import { base, server } from './server';
 import { clinicaNorte, clinicaSur, paginated, superAdmin } from './fixtures';
-import { CENTRAL_TOKEN_KEY } from '@/lib/tenant';
+import { TOKEN_KEY } from '@/api/client';
 
 describe('Central super_admin portal', () => {
-  it('logs in as super_admin without X-Tenant-Slug and renders platform metrics', async () => {
+  it('redirects /central/login to unified /login and opens platform metrics for super_admin', async () => {
     let loginTenantHeader = 'unset';
     let loginBody = null;
 
     server.use(
-      http.post(`${base}/central/auth/login`, async ({ request }) => {
+      http.post(`${base}/auth/login`, async ({ request }) => {
         loginTenantHeader = request.headers.get('x-tenant-slug');
         loginBody = await request.json();
         return HttpResponse.json({ token: 'central-jwt', user: superAdmin });
@@ -28,14 +28,14 @@ describe('Central super_admin portal', () => {
       'superadmin@mediturno.test',
     );
     await user.type(screen.getByLabelText('Contraseña'), 'password');
-    await user.click(screen.getByRole('button', { name: /Ingresar al panel central/i }));
+    await user.click(screen.getByRole('button', { name: 'Iniciar sesión' }));
 
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Resumen global' }),
     ).toBeInTheDocument();
     expect(loginTenantHeader).toBeNull();
     expect(loginBody).toEqual({ email: 'superadmin@mediturno.test', password: 'password' });
-    expect(localStorage.getItem(CENTRAL_TOKEN_KEY)).toBe('central-jwt');
+    expect(localStorage.getItem(TOKEN_KEY)).toBe('central-jwt');
     expect(await screen.findByText('135')).toBeInTheDocument();
   });
 
@@ -43,6 +43,7 @@ describe('Central super_admin portal', () => {
     const tenantsState = [{ ...clinicaNorte }, { ...clinicaSur }];
 
     server.use(
+      http.get(`${base}/me`, () => HttpResponse.json({ data: superAdmin })),
       http.get(`${base}/central/tenants`, () => HttpResponse.json(paginated(tenantsState))),
       http.post(`${base}/central/tenants`, async ({ request }) => {
         const body = await request.json();
@@ -68,7 +69,7 @@ describe('Central super_admin portal', () => {
     );
 
     const user = userEvent.setup();
-    renderApp('/central/tenants', { centralAuthenticated: true });
+    renderApp('/central/tenants', { authenticated: true });
 
     expect(await screen.findByText('Clínica MediTurno Norte')).toBeInTheDocument();
     expect(screen.getByText('Clínica MediTurno Sur')).toBeInTheDocument();
@@ -98,11 +99,11 @@ describe('Central super_admin portal', () => {
     expect(within(updatedNorteRow).getByText('Suspendida')).toBeInTheDocument();
   });
 
-  it('redirects unauthenticated visitors on /central/tenants to /central/login', async () => {
+  it('redirects unauthenticated visitors on /central/tenants to /login', async () => {
     renderApp('/central/tenants');
 
     expect(
-      await screen.findByRole('heading', { name: 'Inicia sesión como Super Admin' }),
+      await screen.findByRole('heading', { name: 'Qué gusto verte de nuevo' }),
     ).toBeInTheDocument();
   });
 });

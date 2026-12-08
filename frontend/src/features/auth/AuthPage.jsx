@@ -51,7 +51,7 @@ export default function AuthPage({ register: isRegister = false }) {
       navigate(
         from?.startsWith('/') &&
           !from.startsWith('//') &&
-          !/^\/(login|register)(\/|\?|$)/.test(from)
+          !/^\/(login|register|central\/login)(\/|\?|$)/.test(from)
           ? from
           : homeForRole(me.role),
         { replace: true },

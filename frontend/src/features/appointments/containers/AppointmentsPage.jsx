@@ -22,48 +22,53 @@ import AppointmentActions from '../components/AppointmentActions';
 import DoctorSelect from '@/features/doctors/DoctorSelect';
 
 export function AppointmentTable({ rows, showPatient = false }) {
-  return (
-    <Table
-      columns={[
-        {
-          key: 'doctor',
-          label: showPatient ? 'Paciente / profesional' : 'Profesional',
-          render: (item) => (
-            <div className="person-cell">
-              <Avatar name={showPatient ? item.patient.name : item.doctor.name} />
-              <span>
-                <strong>{showPatient ? item.patient.name : item.doctor.name}</strong>
-                <small>{showPatient ? item.doctor.name : item.specialty.name}</small>
-              </span>
-            </div>
-          ),
-        },
-        {
-          key: 'starts_at',
-          label: 'Fecha y hora',
-          render: (item) => (
-            <span>
-              {date(item.starts_at, 'D MMM YYYY')}
-              <small className="block">
-                {date(item.starts_at, 'HH:mm')} – {date(item.ends_at, 'HH:mm')}
-              </small>
-            </span>
-          ),
-        },
-        { key: 'status', label: 'Estado', render: (item) => <Badge status={item.status} /> },
-        {
-          key: 'action',
-          label: 'Detalle',
-          render: (item) => (
-            <Link className="text-link" to={`/appointments/${item.id}`}>
-              Ver cita →
-            </Link>
-          ),
-        },
-      ]}
-      rows={rows}
-    />
-  );
+  const columns = [
+    {
+      key: 'doctor',
+      label: showPatient ? 'Paciente / profesional' : 'Profesional',
+      render: (item) => (
+        <div className="person-cell">
+          <Avatar name={showPatient ? item.patient.name : item.doctor.name} />
+          <span>
+            <strong>{showPatient ? item.patient.name : item.doctor.name}</strong>
+            <small>{showPatient ? item.doctor.name : item.specialty.name}</small>
+          </span>
+        </div>
+      ),
+    },
+    ...(!showPatient
+      ? [
+          {
+            key: 'tenant',
+            label: 'Clínica',
+            render: (item) => item.tenant?.name || '—',
+          },
+        ]
+      : []),
+    {
+      key: 'starts_at',
+      label: 'Fecha y hora',
+      render: (item) => (
+        <span>
+          {date(item.starts_at, 'D MMM YYYY')}
+          <small className="block">
+            {date(item.starts_at, 'HH:mm')} – {date(item.ends_at, 'HH:mm')}
+          </small>
+        </span>
+      ),
+    },
+    { key: 'status', label: 'Estado', render: (item) => <Badge status={item.status} /> },
+    {
+      key: 'action',
+      label: 'Detalle',
+      render: (item) => (
+        <Link className="text-link" to={`/appointments/${item.id}`}>
+          Ver cita →
+        </Link>
+      ),
+    },
+  ];
+  return <Table columns={columns} rows={rows} />;
 }
 export default function AppointmentsPage({ agenda = false, admin = false }) {
   const [scope, setScope] = useState('upcoming');
@@ -238,6 +243,12 @@ export function AppointmentDetailPage() {
               <small>Hora de Ecuador continental (UTC−5)</small>
               <hr />
               <dl className="summary-list">
+                {item.tenant?.name && (
+                  <div>
+                    <dt>Clínica</dt>
+                    <dd>{item.tenant.name}</dd>
+                  </div>
+                )}
                 <div>
                   <dt>Profesional</dt>
                   <dd>{item.doctor.name}</dd>

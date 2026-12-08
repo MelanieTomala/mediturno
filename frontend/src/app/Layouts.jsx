@@ -17,14 +17,11 @@ import {
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth, homeForRole } from '@/features/auth/AuthProvider';
-import { useTenant } from '@/features/tenancy/TenantProvider';
-import { TenantSwitcher } from '@/features/tenancy/TenantSwitcher';
 import { Avatar, Button, roleLabels } from '@/components/ui';
 import { notificationsApi } from '@/api/notifications';
-import { date, now } from '@/lib/dates';
+import { TIMEZONE, date, now } from '@/lib/dates';
 
-export function Brand({ to = '/', label }) {
-  const { tenant } = useTenant();
+export function Brand({ to = '/', label, tenant = null }) {
   const displayName = label || tenant?.name || 'MediTurno';
   const logoUrl = label ? null : tenant?.branding?.logo_url;
 
@@ -45,7 +42,6 @@ export function Brand({ to = '/', label }) {
 
 export function PublicLayout() {
   const { user } = useAuth();
-  const { tenant } = useTenant();
   return (
     <>
       <header className="public-header">
@@ -55,7 +51,6 @@ export function PublicLayout() {
           <NavLink to="/doctors">Nuestros médicos</NavLink>
         </nav>
         <div className="row">
-          <TenantSwitcher compact />
           {user ? (
             <Link className="button primary" to={homeForRole(user.role)}>
               Mi panel
@@ -77,11 +72,8 @@ export function PublicLayout() {
       </main>
       <footer className="public-footer">
         <Brand />
-        <span>{tenant ? `${tenant.name} · Tu salud, a tu tiempo.` : 'Tu salud, a tu tiempo.'}</span>
+        <span>Tu salud, a tu tiempo.</span>
         <div className="row public-footer-meta">
-          <Link className="text-link" to="/central/login">
-            Portal central
-          </Link>
           <small>Proyecto académico · Datos ficticios · Ecuador</small>
         </div>
       </footer>
@@ -112,7 +104,6 @@ const links = {
 
 export function AppLayout() {
   const { user, logout } = useAuth();
-  const { tenant } = useTenant();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -137,8 +128,10 @@ export function AppLayout() {
       navigate('/login', { replace: true });
     }
   };
-  const clinicName = tenant?.name || 'MediTurno';
-  const clinicTimezone = tenant?.timezone || 'America/Guayaquil';
+  const staffTenant = user.role === 'admin' || user.role === 'doctor' ? user.tenant || null : null;
+  const clinicName = staffTenant?.name || 'MediTurno';
+  const clinicTimezone = staffTenant?.timezone || TIMEZONE;
+  const roleLinks = links[user.role] || [];
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -153,7 +146,7 @@ export function AppLayout() {
       )}
       <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
         <div className="sidebar-brand">
-          <Brand />
+          <Brand tenant={staffTenant} />
           <button
             className="icon-button mobile-only"
             aria-label="Cerrar menú"
@@ -164,7 +157,7 @@ export function AppLayout() {
         </div>
         <span className="workspace-label">ESPACIO {roleLabels[user.role].toUpperCase()}</span>
         <nav aria-label="Panel principal">
-          {links[user.role].map(([path, label, Icon], index) => (
+          {roleLinks.map(([path, label, Icon], index) => (
             <NavLink key={path} to={path} end={index === 0}>
               <Icon size={20} />
               {label}
@@ -181,7 +174,6 @@ export function AppLayout() {
           </NavLink>
         </nav>
         <div className="sidebar-bottom">
-          <TenantSwitcher />
           <div className="sidebar-tip">
             <HeartPulse size={25} />
             <strong>Un momento para tu salud</strong>
@@ -238,7 +230,7 @@ export function AppLayout() {
         </main>
         <footer className="app-footer">
           <small>
-            © {now().year()} {clinicName} · MediTurno
+            © {now().year()} {staffTenant ? `${clinicName} · MediTurno` : 'MediTurno'}
           </small>
           <small>{clinicTimezone}</small>
         </footer>

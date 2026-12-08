@@ -84,6 +84,12 @@ export default function BookingPage() {
         <h1>Tu cita está confirmada</h1>
         <p>Hemos reservado este espacio para ti.</p>
         <dl className="summary-list">
+          {result.tenant?.name && (
+            <div>
+              <dt>Clínica</dt>
+              <dd>{result.tenant.name}</dd>
+            </div>
+          )}
           <div>
             <dt>Profesional</dt>
             <dd>{result.doctor.name}</dd>
@@ -151,7 +157,7 @@ export default function BookingPage() {
                 <option value="">Selecciona una especialidad</option>
                 {specialties.data?.data?.map((s) => (
                   <option value={s.id} key={s.id}>
-                    {s.name}
+                    {s.tenant?.name ? `${s.name} · ${s.tenant.name}` : s.name}
                   </option>
                 ))}
               </Select>
@@ -177,7 +183,11 @@ export default function BookingPage() {
                         <Avatar name={item.name} />
                         <span>
                           <strong>{item.name}</strong>
-                          <small>Registro {item.license_number}</small>
+                          <small>
+                            {item.tenant?.name
+                              ? `${item.tenant.name} · Registro ${item.license_number}`
+                              : `Registro ${item.license_number}`}
+                          </small>
                         </span>
                         {doctorId === String(item.id) && <CheckCircle2 size={20} />}
                       </button>
@@ -234,6 +244,12 @@ export default function BookingPage() {
               <h2>Revisa los detalles de tu cita</h2>
               <p>Comprueba el horario antes de confirmar la reserva.</p>
               <dl className="summary-list">
+                {(doctor.data?.tenant?.name || specialty?.tenant?.name) && (
+                  <div>
+                    <dt>Clínica</dt>
+                    <dd>{doctor.data?.tenant?.name || specialty?.tenant?.name}</dd>
+                  </div>
+                )}
                 <div>
                   <dt>Profesional</dt>
                   <dd>{doctor.data?.name}</dd>
@@ -281,6 +297,12 @@ export default function BookingPage() {
             </span>
             <h3>Tu consulta</h3>
             <dl className="summary-list compact">
+              {(doctor.data?.tenant?.name || specialty?.tenant?.name) && (
+                <div>
+                  <dt>Clínica</dt>
+                  <dd>{doctor.data?.tenant?.name || specialty?.tenant?.name}</dd>
+                </div>
+              )}
               <div>
                 <dt>Especialidad</dt>
                 <dd>{specialty?.name || 'Por seleccionar'}</dd>

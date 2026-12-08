@@ -1,31 +1,19 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, homeForRole } from './AuthProvider';
-import { isCentralPath } from '@/lib/tenant';
 import { Spinner } from '@/components/ui';
 
 export function ProtectedRoute({ roles, central = false }) {
-  const { user, loading, centralUser, centralLoading } = useAuth();
+  const { user, loading } = useAuth();
   const location = useLocation();
-  const isCentral = central || roles?.includes('super_admin') || isCentralPath(location.pathname);
-
-  if (isCentral) {
-    if (centralLoading) return <Spinner />;
-    if (!centralUser || centralUser.role !== 'super_admin') {
-      return (
-        <Navigate
-          to="/central/login"
-          state={{ from: location.pathname + location.search }}
-          replace
-        />
-      );
-    }
-    return <Outlet />;
-  }
+  const allowedRoles = central ? ['super_admin'] : roles;
 
   if (loading) return <Spinner />;
-  if (!user)
+  if (!user) {
     return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace />;
-  if (roles && !roles.includes(user.role)) return <Navigate to="/forbidden" replace />;
+  }
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
+    return <Navigate to="/forbidden" replace />;
+  }
   return <Outlet />;
 }
 

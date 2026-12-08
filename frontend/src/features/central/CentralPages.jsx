@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
-  ArrowLeft,
-  ArrowRight,
   Building2,
   CalendarDays,
   CheckCircle2,
@@ -61,11 +59,6 @@ const COMMON_TIMEZONES = [
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-const centralLoginSchema = z.object({
-  email: z.string().trim().email('Ingresa un correo válido.'),
-  password: z.string().min(1, 'Ingresa tu contraseña.'),
-});
-
 const createTenantSchema = z.object({
   name: z.string().trim().min(1, 'Ingresa el nombre de la clínica.').max(120),
   slug: z
@@ -119,108 +112,8 @@ function mapNestedServerErrors(error, setFieldError, mapping) {
   return parsed;
 }
 
-export function CentralLoginPage() {
-  const { centralUser, centralLogin } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    document.title = 'MediTurno Central · Acceso Super Admin';
-  }, []);
-
-  const {
-    register,
-    handleSubmit,
-    setError: setFieldError,
-    formState: { errors, isSubmitting },
-  } = useForm({ resolver: zodResolver(centralLoginSchema) });
-
-  if (centralUser?.role === 'super_admin') {
-    return <Navigate to="/central" replace />;
-  }
-
-  const submit = async (values) => {
-    setError(null);
-    try {
-      await centralLogin(values);
-      const from = location.state?.from;
-      navigate(from?.startsWith('/central') && from !== '/central/login' ? from : '/central', {
-        replace: true,
-      });
-    } catch (cause) {
-      parseApiError(cause, setFieldError);
-      setError(cause);
-    }
-  };
-
-  return (
-    <div className="auth-page">
-      <aside className="auth-story">
-        <Link className="brand" to="/central/login">
-          <span className="brand-mark">
-            <HeartPulse />
-          </span>
-          MediTurno<span className="brand-dot">.</span>
-        </Link>
-        <div>
-          <span className="eyebrow">PORTAL CENTRAL · SUPER ADMIN</span>
-          <h1>
-            Administración
-            <br />
-            multi-clínica.
-          </h1>
-          <p>
-            Gestiona clínicas registradas, reglas operativas, branding y disponibilidad global de la
-            plataforma.
-          </p>
-          <div className="auth-illustration">
-            <Building2 size={100} strokeWidth={1.1} />
-            <span className="floating-card">
-              <ShieldCheck size={22} /> Acceso centralizado
-            </span>
-          </div>
-        </div>
-        <small>Panel exclusivo para administración de plataforma.</small>
-      </aside>
-      <main className="auth-main">
-        <Link className="back-link" to="/">
-          <ArrowLeft size={16} /> Volver al portal de clínica
-        </Link>
-        <div className="auth-form">
-          <span className="eyebrow">ACCESO CENTRAL</span>
-          <h1>Inicia sesión como Super Admin</h1>
-          <p>Ingresa con tus credenciales globales para administrar las clínicas de MediTurno.</p>
-          <form onSubmit={handleSubmit(submit)} noValidate>
-            <ErrorMessage error={error} />
-            <Input
-              label="Correo electrónico"
-              type="email"
-              autoComplete="email"
-              placeholder="superadmin@mediturno.com"
-              error={errors.email?.message}
-              {...register('email')}
-            />
-            <Input
-              label="Contraseña"
-              type="password"
-              autoComplete="current-password"
-              error={errors.password?.message}
-              {...register('password')}
-            />
-            <Button type="submit" loading={isSubmitting} className="full">
-              Ingresar al panel central
-              <ArrowRight size={18} />
-            </Button>
-          </form>
-        </div>
-      </main>
-    </div>
-  );
-}
-
 export function CentralLayout() {
-  const { centralUser, centralLogout } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -235,12 +128,12 @@ export function CentralLayout() {
   const signOut = async () => {
     setLoggingOut(true);
     try {
-      await centralLogout();
+      await logout();
     } catch {
       /* Local session is cleared even when the server is unavailable. */
     } finally {
       setLoggingOut(false);
-      navigate('/central/login', { replace: true });
+      navigate('/login', { replace: true });
     }
   };
 
@@ -289,7 +182,7 @@ export function CentralLayout() {
             <ShieldCheck size={24} />
             <strong>Gobierno multi-tenant</strong>
             <p>Administra clínicas con aislamiento garantizado.</p>
-            <Link to="/">Ir al portal de clínica →</Link>
+            <Link to="/">Ir al catálogo público →</Link>
           </div>
           <Button variant="ghost" onClick={signOut} loading={loggingOut}>
             <LogOut size={18} />
@@ -317,9 +210,9 @@ export function CentralLayout() {
           </div>
           <div className="row">
             <div className="user-chip">
-              <Avatar name={centralUser?.name || 'SA'} />
+              <Avatar name={user?.name || 'SA'} />
               <span>
-                <strong>{centralUser?.name || 'Super Admin'}</strong>
+                <strong>{user?.name || 'Super Admin'}</strong>
                 <small>Super Admin</small>
               </span>
             </div>

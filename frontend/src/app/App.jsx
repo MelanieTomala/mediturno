@@ -1,8 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Link, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppLayout, PublicLayout } from './Layouts';
 import { ProtectedRoute, RoleHome } from '@/features/auth/ProtectedRoute';
-import { TenantProvider } from '@/features/tenancy/TenantProvider';
 import {
   HomePage,
   SpecialtiesPage,
@@ -39,18 +38,9 @@ const centralPage = (name) =>
   lazy(() =>
     import('@/features/central/CentralPages').then((module) => ({ default: module[name] })),
   );
-const CentralLoginPage = centralPage('CentralLoginPage');
 const CentralLayout = centralPage('CentralLayout');
 const CentralDashboardPage = centralPage('CentralDashboardPage');
 const CentralTenantsPage = centralPage('CentralTenantsPage');
-
-function TenantBoundary() {
-  return (
-    <TenantProvider>
-      <Outlet />
-    </TenantProvider>
-  );
-}
 
 function StatusPage({ forbidden = false }) {
   return (
@@ -79,52 +69,50 @@ export default function App() {
   return (
     <Suspense fallback={<Spinner label="Cargando página…" />}>
       <Routes>
-        <Route path="central/login" element={<CentralLoginPage />} />
-        <Route element={<ProtectedRoute central />}>
+        <Route path="central/login" element={<Navigate to="/login" replace />} />
+        <Route element={<ProtectedRoute roles={['super_admin']} />}>
           <Route path="central" element={<CentralLayout />}>
             <Route index element={<CentralDashboardPage />} />
             <Route path="tenants" element={<CentralTenantsPage />} />
           </Route>
         </Route>
 
-        <Route element={<TenantBoundary />}>
-          <Route element={<PublicLayout />}>
-            <Route index element={<HomePage />} />
-            <Route path="specialties" element={<SpecialtiesPage />} />
-            <Route path="doctors" element={<DoctorsPage />} />
-            <Route path="doctors/:id" element={<DoctorDetailPage />} />
-          </Route>
-          <Route path="login" element={<AuthPage />} />
-          <Route path="register" element={<AuthPage key="register" register />} />
-          <Route element={<ProtectedRoute />}>
-            <Route path="panel" element={<RoleHome />} />
-            <Route element={<AppLayout />}>
-              <Route path="profile" element={<ProfilePage />} />
-              <Route path="notifications" element={<NotificationsPage />} />
-              <Route path="appointments/:id" element={<AppointmentDetail />} />
-              <Route element={<ProtectedRoute roles={['patient']} />}>
-                <Route path="patient" element={<PatientDashboard />} />
-                <Route path="patient/book" element={<BookingPage />} />
-                <Route path="patient/appointments" element={<AppointmentsPage />} />
-              </Route>
-              <Route element={<ProtectedRoute roles={['doctor']} />}>
-                <Route path="doctor" element={<AppointmentsPage agenda />} />
-                <Route path="doctor/schedules" element={<SchedulesPage />} />
-              </Route>
-              <Route element={<ProtectedRoute roles={['admin']} />}>
-                <Route path="admin" element={<AdminDashboard />} />
-                <Route path="admin/appointments" element={<AppointmentsPage admin />} />
-                <Route path="admin/specialties" element={<ManageSpecialties />} />
-                <Route path="admin/doctors" element={<ManageDoctors />} />
-                <Route path="admin/users" element={<ManageUsers />} />
-                <Route path="admin/occupancy" element={<Occupancy />} />
-                <Route path="admin/schedules" element={<SchedulesPage />} />
-              </Route>
+        <Route element={<PublicLayout />}>
+          <Route index element={<HomePage />} />
+          <Route path="specialties" element={<SpecialtiesPage />} />
+          <Route path="doctors" element={<DoctorsPage />} />
+          <Route path="doctors/:id" element={<DoctorDetailPage />} />
+        </Route>
+        <Route path="login" element={<AuthPage />} />
+        <Route path="register" element={<AuthPage key="register" register />} />
+        <Route element={<ProtectedRoute />}>
+          <Route path="panel" element={<RoleHome />} />
+          <Route element={<AppLayout />}>
+            <Route path="profile" element={<ProfilePage />} />
+            <Route path="notifications" element={<NotificationsPage />} />
+            <Route path="appointments/:id" element={<AppointmentDetail />} />
+            <Route element={<ProtectedRoute roles={['patient']} />}>
+              <Route path="patient" element={<PatientDashboard />} />
+              <Route path="patient/book" element={<BookingPage />} />
+              <Route path="patient/appointments" element={<AppointmentsPage />} />
+            </Route>
+            <Route element={<ProtectedRoute roles={['doctor']} />}>
+              <Route path="doctor" element={<AppointmentsPage agenda />} />
+              <Route path="doctor/schedules" element={<SchedulesPage />} />
+            </Route>
+            <Route element={<ProtectedRoute roles={['admin']} />}>
+              <Route path="admin" element={<AdminDashboard />} />
+              <Route path="admin/appointments" element={<AppointmentsPage admin />} />
+              <Route path="admin/specialties" element={<ManageSpecialties />} />
+              <Route path="admin/doctors" element={<ManageDoctors />} />
+              <Route path="admin/users" element={<ManageUsers />} />
+              <Route path="admin/occupancy" element={<Occupancy />} />
+              <Route path="admin/schedules" element={<SchedulesPage />} />
             </Route>
           </Route>
-          <Route path="forbidden" element={<StatusPage forbidden />} />
-          <Route path="*" element={<StatusPage />} />
         </Route>
+        <Route path="forbidden" element={<StatusPage forbidden />} />
+        <Route path="*" element={<StatusPage />} />
       </Routes>
     </Suspense>
   );

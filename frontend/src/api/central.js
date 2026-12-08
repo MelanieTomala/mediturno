@@ -1,8 +1,6 @@
 import { api, get, getResource, resource } from './client';
 
 export const centralApi = {
-  login: async (values) => (await api.post('/central/auth/login', values)).data,
-  logout: () => api.post('/central/auth/logout'),
   metrics: async () => (await api.get('/central/metrics')).data,
   tenants: (params) => get('/central/tenants', params),
   tenant: (id) => getResource(`/central/tenants/${id}`),

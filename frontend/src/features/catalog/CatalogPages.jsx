@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
+  Building2,
   CalendarCheck,
   CalendarDays,
   Check,
@@ -11,10 +13,10 @@ import {
   Stethoscope,
 } from 'lucide-react';
 import { catalogApi } from '@/api/catalog';
+import { tenantApi } from '@/api/tenant';
 import {
   Avatar,
   Badge,
-  Button,
   Card,
   Input,
   PageHeading,
@@ -24,14 +26,43 @@ import {
 } from '@/components/ui';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useDebounce } from '@/lib/hooks';
-import { useState } from 'react';
 
-export function useSpecialties(admin = false) {
+export function useTenants() {
   return useQuery({
-    queryKey: ['specialties', admin],
-    queryFn: () => catalogApi.specialties(admin ? { include_inactive: 1 } : undefined),
+    queryKey: ['tenants'],
+    queryFn: () => tenantApi.list(),
+    staleTime: 60000,
   });
 }
+
+export function useSpecialties(options = false) {
+  const params =
+    typeof options === 'boolean'
+      ? options
+        ? { include_inactive: 1 }
+        : undefined
+      : {
+          ...(options?.include_inactive ? { include_inactive: 1 } : {}),
+          ...(options?.tenant_id ? { tenant_id: options.tenant_id } : {}),
+        };
+  const normalizedParams = params && Object.keys(params).length > 0 ? params : undefined;
+
+  return useQuery({
+    queryKey: ['specialties', normalizedParams || null],
+    queryFn: () => catalogApi.specialties(normalizedParams),
+  });
+}
+
+function ClinicBadge({ tenant }) {
+  if (!tenant?.name) return null;
+  return (
+    <span className="clinic-badge">
+      <Building2 size={13} aria-hidden="true" />
+      {tenant.name}
+    </span>
+  );
+}
+
 export function HomePage() {
   const specialties = useSpecialties();
   return (
@@ -148,12 +179,14 @@ export function HomePage() {
     </>
   );
 }
+
 function SpecialtyCard({ item }) {
   return (
     <Link to={`/doctors?specialty_id=${item.id}`} className="card specialty-card">
       <span className="icon-tile">
         <HeartPulse size={25} />
       </span>
+      <ClinicBadge tenant={item.tenant} />
       <h3>{item.name}</h3>
       <p>{item.description || 'Conoce a nuestros profesionales y encuentra un horario para ti.'}</p>
       <span className="text-link">
@@ -163,8 +196,20 @@ function SpecialtyCard({ item }) {
     </Link>
   );
 }
+
 export function SpecialtiesPage() {
-  const query = useSpecialties();
+  const [params, setParams] = useSearchParams();
+  const tenantId = params.get('tenant_id') || '';
+  const tenants = useTenants();
+  const query = useSpecialties({ tenant_id: tenantId || undefined });
+
+  const handleTenantChange = (value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set('tenant_id', value);
+    else next.delete('tenant_id');
+    setParams(next);
+  };
+
   return (
     <>
       <PageHeading
@@ -172,6 +217,21 @@ export function SpecialtiesPage() {
         title="Nuestras especialidades"
         description="Encuentra la atención que necesitas para cuidar de ti y de los tuyos."
       />
+      <Card className="filter-bar">
+        <Building2 size={20} />
+        <Select
+          label="Clínica"
+          value={tenantId}
+          onChange={(event) => handleTenantChange(event.target.value)}
+        >
+          <option value="">Todas las clínicas</option>
+          {tenants.data?.data?.map((clinic) => (
+            <option value={clinic.id} key={clinic.id}>
+              {clinic.name}
+            </option>
+          ))}
+        </Select>
+      </Card>
       <QueryState query={query} empty={query.data?.data?.length === 0}>
         <div className="specialty-grid">
           {query.data?.data?.map((item) => (
@@ -182,14 +242,18 @@ export function SpecialtiesPage() {
     </>
   );
 }
+
 export function DoctorsPage() {
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState(params.get('search') || '');
   const debounced = useDebounce(search);
+  const tenantId = params.get('tenant_id') || '';
   const specialty = params.get('specialty_id') || '';
   const page = Number(params.get('page') || 1);
-  const specialties = useSpecialties();
+  const tenants = useTenants();
+  const specialties = useSpecialties({ tenant_id: tenantId || undefined });
   const filters = {
+    tenant_id: tenantId || undefined,
     specialty_id: specialty || undefined,
     search: debounced || undefined,
     page,
@@ -203,6 +267,7 @@ export function DoctorsPage() {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
+    if (key === 'tenant_id') next.delete('specialty_id');
     if (key !== 'page') next.delete('page');
     setParams(next);
   };
@@ -225,6 +290,18 @@ export function DoctorsPage() {
           }}
         />
         <Select
+          label="Clínica"
+          value={tenantId}
+          onChange={(event) => change('tenant_id', event.target.value)}
+        >
+          <option value="">Todas las clínicas</option>
+          {tenants.data?.data?.map((clinic) => (
+            <option value={clinic.id} key={clinic.id}>
+              {clinic.name}
+            </option>
+          ))}
+        </Select>
+        <Select
           label="Especialidad"
           value={specialty}
           onChange={(event) => change('specialty_id', event.target.value)}
@@ -232,7 +309,7 @@ export function DoctorsPage() {
           <option value="">Todas las especialidades</option>
           {specialties.data?.data?.map((s) => (
             <option value={s.id} key={s.id}>
-              {s.name}
+              {s.tenant?.name && !tenantId ? `${s.name} · ${s.tenant.name}` : s.name}
             </option>
           ))}
         </Select>
@@ -241,13 +318,16 @@ export function DoctorsPage() {
         query={query}
         empty={query.data?.data?.length === 0}
         emptyTitle="No encontramos médicos"
-        emptyDescription="Prueba con otro nombre o especialidad."
+        emptyDescription="Prueba con otro nombre, clínica o especialidad."
       >
         <div className="doctor-grid">
           {query.data?.data?.map((doctor) => (
             <Card key={doctor.id} className="doctor-card">
               <Avatar name={doctor.name} large />
-              <Badge status="active">Profesional disponible</Badge>
+              <div className="row wrap">
+                <Badge status="active">Profesional disponible</Badge>
+                <ClinicBadge tenant={doctor.tenant} />
+              </div>
               <h2>{doctor.name}</h2>
               <p className="doctor-specialty">
                 {doctor.specialties?.map((s) => s.name).join(' · ')}
@@ -268,6 +348,7 @@ export function DoctorsPage() {
     </>
   );
 }
+
 export function DoctorDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -285,6 +366,7 @@ export function DoctorDetailPage() {
             <Card className="profile-card">
               <Avatar name={doctor.name} large />
               <h1>{doctor.name}</h1>
+              <ClinicBadge tenant={doctor.tenant} />
               <div className="row wrap">
                 {doctor.specialties?.map((s) => (
                   <Badge key={s.id} status="purple">
