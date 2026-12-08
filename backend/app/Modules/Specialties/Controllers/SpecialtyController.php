@@ -22,15 +22,16 @@ class SpecialtyController extends Controller
     {
         $user = $request->user('sanctum');
         $includeInactive = $request->boolean('include_inactive') && $user?->isAdmin();
+        $tenantId = $request->filled('tenant_id') ? (int) $request->input('tenant_id') : null;
 
         return SpecialtyResource::collection(
-            $this->specialtyService->list($includeInactive),
+            $this->specialtyService->list($includeInactive, $tenantId),
         );
     }
 
-    public function show(Specialty $specialty): SpecialtyResource
+    public function show(int $specialty): SpecialtyResource
     {
-        return new SpecialtyResource($specialty);
+        return new SpecialtyResource($this->specialtyService->findPublic($specialty));
     }
 
     public function store(StoreSpecialtyRequest $request): JsonResponse

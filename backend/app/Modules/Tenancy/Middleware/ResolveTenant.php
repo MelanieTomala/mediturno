@@ -2,35 +2,24 @@
 
 namespace App\Modules\Tenancy\Middleware;
 
-use App\Models\Tenant;
 use App\Modules\Tenancy\Services\TenantContext;
+use App\Modules\Tenancy\Services\TenantResolver;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 
 class ResolveTenant
 {
-    /**
-     * @var list<string>
-     */
-    private const RESERVED_SUBDOMAINS = [
-        'www',
-        'api',
-        'admin',
-        'central',
-        'localhost',
-    ];
-
     public function __construct(
         private readonly TenantContext $tenantContext,
+        private readonly TenantResolver $tenantResolver,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
     {
         $this->tenantContext->clear();
 
-        $slug = $this->resolveSlug($request);
+        $slug = $this->tenantResolver->extractSlug($request, allowQueryParam: false);
 
         if ($slug === null) {
             return response()->json([
@@ -39,12 +28,7 @@ class ResolveTenant
             ], 400);
         }
 
-        /** @var Tenant|null $tenant */
-        $tenant = Cache::remember(
-            "tenant:slug:{$slug}",
-            300,
-            static fn (): ?Tenant => Tenant::query()->whereRaw('lower(slug) = ?', [$slug])->first(),
-        );
+        $tenant = $this->tenantResolver->findBySlug($slug);
 
         if ($tenant === null) {
             return response()->json([
@@ -70,38 +54,5 @@ class ResolveTenant
     {
         $this->tenantContext->clear();
         $this->tenantContext->clearDatabaseSession();
-    }
-
-    private function resolveSlug(Request $request): ?string
-    {
-        $headerSlug = mb_strtolower(trim((string) $request->header('X-Tenant-Slug', '')));
-
-        if ($headerSlug !== '') {
-            return $headerSlug;
-        }
-
-        $host = mb_strtolower(trim($request->getHost()));
-
-        if ($host === '' || $host === 'localhost' || filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            return null;
-        }
-
-        $parts = explode('.', $host);
-
-        // Support both "{slug}.localhost" (local dev) and "{slug}.example.com" (production).
-        $isLocalSubdomain = count($parts) >= 2 && end($parts) === 'localhost';
-        $isDomainSubdomain = count($parts) >= 3;
-
-        if (! $isLocalSubdomain && ! $isDomainSubdomain) {
-            return null;
-        }
-
-        $subdomain = $parts[0];
-
-        if ($subdomain === '' || in_array($subdomain, self::RESERVED_SUBDOMAINS, true)) {
-            return null;
-        }
-
-        return $subdomain;
     }
 }

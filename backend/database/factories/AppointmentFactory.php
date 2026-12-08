@@ -28,7 +28,7 @@ class AppointmentFactory extends Factory
 
         return [
             'tenant_id' => fn () => app(TenantContext::class)->id() ?? Tenant::factory()->create()->id,
-            'patient_id' => fn (array $attributes) => Patient::factory()->create(['tenant_id' => $attributes['tenant_id']])->id,
+            'patient_id' => fn () => Patient::factory()->create()->id,
             'doctor_id' => fn (array $attributes) => Doctor::factory()->create(['tenant_id' => $attributes['tenant_id']])->id,
             'specialty_id' => fn (array $attributes) => Specialty::factory()->create(['tenant_id' => $attributes['tenant_id']])->id,
             'starts_at' => $start,

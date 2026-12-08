@@ -18,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Sanctum\Sanctum;
 
@@ -44,6 +45,23 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(BlockedSlot::class, SchedulePolicy::class);
         Gate::policy(Doctor::class, DoctorPolicy::class);
         Gate::policy(Notification::class, NotificationPolicy::class);
+
+        Route::bind('appointment', function (string $value): Appointment {
+            if (! ctype_digit($value)) {
+                abort(404);
+            }
+
+            /** @var TenantContext $context */
+            $context = app(TenantContext::class);
+
+            if ($context->hasTenant()) {
+                return Appointment::query()->findOrFail((int) $value);
+            }
+
+            return Appointment::withoutTenantScope()
+                ->with('tenant')
+                ->findOrFail((int) $value);
+        });
 
         RateLimiter::for('login', function (Request $request): Limit {
             $email = mb_strtolower(trim((string) $request->input('email', '')));

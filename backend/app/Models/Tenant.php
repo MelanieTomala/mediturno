@@ -29,6 +29,10 @@ class Tenant extends Model
     protected static function booted(): void
     {
         $flushCache = static function (Tenant $tenant): void {
+            if ($tenant->id !== null) {
+                Cache::forget("tenant:id:{$tenant->id}");
+            }
+
             $slug = mb_strtolower((string) $tenant->slug);
             if ($slug !== '') {
                 Cache::forget("tenant:slug:{$slug}");

@@ -23,7 +23,7 @@ class UserFactory extends Factory
     public function definition(): array
     {
         return [
-            'tenant_id' => fn () => app(TenantContext::class)->id() ?? Tenant::factory()->create()->id,
+            'tenant_id' => null,
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),
@@ -49,17 +49,26 @@ class UserFactory extends Factory
 
     public function admin(): static
     {
-        return $this->state(fn () => ['role' => Role::Admin]);
+        return $this->state(fn (array $attributes) => [
+            'role' => Role::Admin,
+            'tenant_id' => $attributes['tenant_id'] ?? app(TenantContext::class)->id() ?? Tenant::factory()->create()->id,
+        ]);
     }
 
     public function doctor(): static
     {
-        return $this->state(fn () => ['role' => Role::Doctor]);
+        return $this->state(fn (array $attributes) => [
+            'role' => Role::Doctor,
+            'tenant_id' => $attributes['tenant_id'] ?? app(TenantContext::class)->id() ?? Tenant::factory()->create()->id,
+        ]);
     }
 
     public function patient(): static
     {
-        return $this->state(fn () => ['role' => Role::Patient]);
+        return $this->state(fn () => [
+            'role' => Role::Patient,
+            'tenant_id' => null,
+        ]);
     }
 
     public function inactive(): static

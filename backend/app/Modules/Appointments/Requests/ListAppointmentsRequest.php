@@ -25,6 +25,7 @@ class ListAppointmentsRequest extends FormRequest
             'doctor_id' => ['nullable', 'integer'],
             'patient_id' => ['nullable', 'integer'],
             'specialty_id' => ['nullable', 'integer'],
+            'tenant_id' => ['nullable', 'integer'],
             'scope' => ['nullable', 'string', 'in:upcoming,past'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ];

@@ -24,6 +24,7 @@ class DoctorController extends Controller
 
         $doctors = $this->doctorService->paginate([
             'specialty_id' => $request->filled('specialty_id') ? (int) $request->input('specialty_id') : null,
+            'tenant_id' => $request->filled('tenant_id') ? (int) $request->input('tenant_id') : null,
             'search' => $request->input('search'),
             'include_inactive' => $request->boolean('include_inactive') && $user?->isAdmin(),
             'per_page' => $request->integer('per_page', 15),
@@ -32,11 +33,9 @@ class DoctorController extends Controller
         return DoctorResource::collection($doctors);
     }
 
-    public function show(Doctor $doctor): DoctorResource
+    public function show(int $doctor): DoctorResource
     {
-        $doctor->load(['user:id,name,is_active', 'specialties:id,name']);
-
-        return new DoctorResource($doctor);
+        return new DoctorResource($this->doctorService->findPublic($doctor));
     }
 
     public function store(StoreDoctorRequest $request): JsonResponse

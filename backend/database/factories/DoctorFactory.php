@@ -20,7 +20,11 @@ class DoctorFactory extends Factory
     {
         return [
             'tenant_id' => fn () => app(TenantContext::class)->id() ?? Tenant::factory()->create()->id,
-            'user_id' => fn (array $attributes) => User::factory()->doctor()->create(['tenant_id' => $attributes['tenant_id']])->id,
+            'user_id' => fn (array $attributes) => User::factory()
+                ->state(['tenant_id' => $attributes['tenant_id']])
+                ->doctor()
+                ->create()
+                ->id,
             'license_number' => 'MSP-'.fake()->unique()->numerify('######'),
             'phone' => fake()->numerify('09########'),
             'bio' => fake()->sentence(12),

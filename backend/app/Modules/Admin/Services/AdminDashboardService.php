@@ -5,7 +5,6 @@ namespace App\Modules\Admin\Services;
 use App\Enums\AppointmentStatus;
 use App\Models\Appointment;
 use App\Models\Doctor;
-use App\Models\Patient;
 use App\Models\Specialty;
 use App\Modules\Schedules\Services\SlotGenerator;
 use App\Modules\Tenancy\Services\TenantSettingsResolver;
@@ -32,7 +31,7 @@ class AdminDashboardService
         $todayEnd = $now->endOfDay();
 
         $totals = [
-            'patients' => Patient::query()->count(),
+            'patients' => Appointment::query()->distinct('patient_id')->count('patient_id'),
             'active_doctors' => Doctor::query()
                 ->active()
                 ->whereHas('user', fn ($q) => $q->where('is_active', true))

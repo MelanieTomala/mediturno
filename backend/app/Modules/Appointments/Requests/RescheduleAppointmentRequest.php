@@ -3,7 +3,6 @@
 namespace App\Modules\Appointments\Requests;
 
 use App\Models\Appointment;
-use App\Modules\Tenancy\Services\TenantContext;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -22,11 +21,12 @@ class RescheduleAppointmentRequest extends FormRequest
      */
     public function rules(): array
     {
-        $tenantId = app(TenantContext::class)->id();
+        /** @var Appointment $appointment */
+        $appointment = $this->route('appointment');
 
         return [
             'starts_at' => ['required', 'date'],
-            'doctor_id' => ['nullable', 'integer', Rule::exists('doctors', 'id')->where('tenant_id', $tenantId)],
+            'doctor_id' => ['nullable', 'integer', Rule::exists('doctors', 'id')->where('tenant_id', $appointment->tenant_id)],
         ];
     }
 }

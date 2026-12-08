@@ -8,9 +8,13 @@ use App\Models\Appointment;
 use App\Models\BlockedSlot;
 use App\Models\Doctor;
 use App\Models\Specialty;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Modules\Notifications\Services\NotificationService;
 use App\Modules\Schedules\Services\SlotGenerator;
+use App\Modules\Tenancy\Scopes\TenantScope;
+use App\Modules\Tenancy\Scopes\UserTenantScope;
+use App\Modules\Tenancy\Services\TenantContext;
 use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -23,6 +27,7 @@ class AppointmentService
     public function __construct(
         private readonly SlotGenerator $slotGenerator,
         private readonly NotificationService $notificationService,
+        private readonly TenantContext $tenantContext,
         private readonly TenantSettingsResolver $settings,
     ) {}
 
@@ -33,14 +38,19 @@ class AppointmentService
     {
         $tz = $this->settings->timezone();
 
-        $query = Appointment::query()
-            ->with([
-                'patient.user:id,name',
-                'doctor.user:id,name',
-                'specialty:id,name',
-            ]);
-
         if ($user->isPatient()) {
+            $query = Appointment::withoutTenantScope()
+                ->with([
+                    'patient.user:id,name',
+                    'doctor' => fn ($q) => $q
+                        ->withoutGlobalScope(TenantScope::class)
+                        ->with(['user' => fn ($u) => $u->withoutGlobalScope(UserTenantScope::class)->select(['id', 'name'])]),
+                    'specialty' => fn ($q) => $q
+                        ->withoutGlobalScope(TenantScope::class)
+                        ->select(['id', 'name']),
+                    'tenant',
+                ]);
+
             $patientId = $user->patient?->id;
 
             if ($patientId === null) {
@@ -48,16 +58,30 @@ class AppointmentService
             } else {
                 $query->where('patient_id', $patientId);
             }
-        } elseif ($user->isDoctor()) {
-            $doctorId = $user->doctor?->id;
 
-            if ($doctorId === null) {
-                $query->whereRaw('1 = 0');
-            } else {
-                $query->where('doctor_id', $doctorId);
+            if (! empty($filters['tenant_id'])) {
+                $query->where('tenant_id', (int) $filters['tenant_id']);
             }
-        } elseif (! empty($filters['patient_id'])) {
-            $query->where('patient_id', (int) $filters['patient_id']);
+        } else {
+            $query = Appointment::query()
+                ->with([
+                    'patient.user:id,name',
+                    'doctor.user:id,name',
+                    'specialty:id,name',
+                    'tenant',
+                ]);
+
+            if ($user->isDoctor()) {
+                $doctorId = $user->doctor?->id;
+
+                if ($doctorId === null) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $query->where('doctor_id', $doctorId);
+                }
+            } elseif (! empty($filters['patient_id'])) {
+                $query->where('patient_id', (int) $filters['patient_id']);
+            }
         }
 
         if (! empty($filters['status'])) {
@@ -116,242 +140,192 @@ class AppointmentService
             );
         }
 
-        $tz = $this->settings->timezone();
-        $maxDays = $this->settings->bookingMaxDaysAhead();
-        $allowPatientOverlap = $this->settings->allowPatientOverlap();
+        /** @var Doctor|null $targetDoctor */
+        $targetDoctor = Doctor::withoutTenantScope()
+            ->with('tenant')
+            ->find((int) $data['doctor_id']);
 
-        try {
-            /** @var Appointment $appointment */
-            $appointment = DB::transaction(function () use ($patient, $data, $tz, $maxDays, $allowPatientOverlap): Appointment {
-                /** @var Doctor $doctor */
-                $doctor = Doctor::query()
-                    ->with(['user', 'schedules', 'specialties'])
-                    ->whereKey((int) $data['doctor_id'])
-                    ->lockForUpdate()
-                    ->firstOrFail();
+        if ($targetDoctor === null) {
+            throw BusinessRuleException::unprocessable(
+                'The selected doctor does not exist.',
+                'DOCTOR_NOT_FOUND',
+            );
+        }
 
-                if (! $doctor->is_active || ! $doctor->user?->is_active) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected doctor is not active.',
-                        'DOCTOR_INACTIVE',
-                    );
-                }
+        if ($targetDoctor->tenant === null || ! $targetDoctor->tenant->isActive()) {
+            throw new BusinessRuleException(
+                'This tenant is currently suspended.',
+                'TENANT_SUSPENDED',
+                403,
+            );
+        }
 
-                /** @var Specialty $specialty */
-                $specialty = Specialty::query()->findOrFail((int) $data['specialty_id']);
+        return $this->tenantContext->runFor($targetDoctor->tenant, function () use ($patient, $data): Appointment {
+            $tz = $this->settings->timezone();
+            $maxDays = $this->settings->bookingMaxDaysAhead();
+            $allowPatientOverlap = $this->settings->allowPatientOverlap();
 
-                if (! $specialty->is_active) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected specialty is not active.',
-                        'SPECIALTY_INACTIVE',
-                    );
-                }
+            try {
+                /** @var Appointment $appointment */
+                $appointment = DB::transaction(function () use ($patient, $data, $tz, $maxDays, $allowPatientOverlap): Appointment {
+                    /** @var Doctor $doctor */
+                    $doctor = Doctor::query()
+                        ->with(['user', 'schedules', 'specialties'])
+                        ->whereKey((int) $data['doctor_id'])
+                        ->lockForUpdate()
+                        ->firstOrFail();
 
-                if (! $doctor->specialties->contains('id', $specialty->id)) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected doctor does not offer this specialty.',
-                        'SPECIALTY_NOT_OFFERED',
-                    );
-                }
+                    if (! $doctor->is_active || ! $doctor->user?->is_active) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected doctor is not active.',
+                            'DOCTOR_INACTIVE',
+                        );
+                    }
 
-                $now = CarbonImmutable::now($tz);
-                $startsAt = CarbonImmutable::parse($data['starts_at'], $tz)->setTimezone($tz);
-                $maxAllowed = $now->startOfDay()->addDays($maxDays)->endOfDay();
+                    /** @var Specialty|null $specialty */
+                    $specialty = Specialty::query()->find((int) $data['specialty_id']);
 
-                if ($startsAt->lte($now) || $startsAt->gt($maxAllowed)) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected appointment time is outside the allowed booking window.',
-                        'INVALID_SLOT_DATE',
-                    );
-                }
+                    if ($specialty === null) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected doctor does not offer this specialty.',
+                            'SPECIALTY_NOT_OFFERED',
+                        );
+                    }
 
-                $slot = $this->slotGenerator->findMatchingSlot($doctor->schedules, $startsAt);
+                    if (! $specialty->is_active) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected specialty is not active.',
+                            'SPECIALTY_INACTIVE',
+                        );
+                    }
 
-                if ($slot === null) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected time does not match the doctor schedule.',
-                        'SLOT_OUTSIDE_SCHEDULE',
-                    );
-                }
+                    if (! $doctor->specialties->contains('id', $specialty->id)) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected doctor does not offer this specialty.',
+                            'SPECIALTY_NOT_OFFERED',
+                        );
+                    }
 
-                $endsAt = $slot['ends_at'];
+                    $now = CarbonImmutable::now($tz);
+                    $startsAt = CarbonImmutable::parse($data['starts_at'], $tz)->setTimezone($tz);
+                    $maxAllowed = $now->startOfDay()->addDays($maxDays)->endOfDay();
 
-                $hasBlockedSlot = BlockedSlot::query()
-                    ->where('doctor_id', $doctor->id)
-                    ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
-                    ->exists();
+                    if ($startsAt->lte($now) || $startsAt->gt($maxAllowed)) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected appointment time is outside the allowed booking window.',
+                            'INVALID_SLOT_DATE',
+                        );
+                    }
 
-                if ($hasBlockedSlot) {
-                    throw BusinessRuleException::conflict(
-                        'The selected time slot is blocked.',
-                        'SLOT_BLOCKED',
-                    );
-                }
+                    $slot = $this->slotGenerator->findMatchingSlot($doctor->schedules, $startsAt);
 
-                $hasDoctorConflict = Appointment::query()
-                    ->confirmed()
-                    ->where('doctor_id', $doctor->id)
-                    ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
-                    ->exists();
+                    if ($slot === null) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected time does not match the doctor schedule.',
+                            'SLOT_OUTSIDE_SCHEDULE',
+                        );
+                    }
 
-                if ($hasDoctorConflict) {
+                    $endsAt = $slot['ends_at'];
+
+                    $hasBlockedSlot = BlockedSlot::query()
+                        ->where('doctor_id', $doctor->id)
+                        ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
+                        ->exists();
+
+                    if ($hasBlockedSlot) {
+                        throw BusinessRuleException::conflict(
+                            'The selected time slot is blocked.',
+                            'SLOT_BLOCKED',
+                        );
+                    }
+
+                    $hasDoctorConflict = Appointment::query()
+                        ->confirmed()
+                        ->where('doctor_id', $doctor->id)
+                        ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
+                        ->exists();
+
+                    if ($hasDoctorConflict) {
+                        throw BusinessRuleException::conflict(
+                            'The selected time slot is already booked.',
+                            'SLOT_TAKEN',
+                        );
+                    }
+
+                    if (! $allowPatientOverlap) {
+                        $hasPatientConflict = Appointment::withoutTenantScope()
+                            ->confirmed()
+                            ->where('patient_id', $patient->id)
+                            ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
+                            ->exists();
+
+                        if ($hasPatientConflict) {
+                            throw BusinessRuleException::conflict(
+                                'You already have a confirmed appointment during this time.',
+                                'PATIENT_OVERLAP',
+                            );
+                        }
+                    }
+
+                    return Appointment::create([
+                        'patient_id' => $patient->id,
+                        'doctor_id' => $doctor->id,
+                        'specialty_id' => $specialty->id,
+                        'starts_at' => $startsAt,
+                        'ends_at' => $endsAt,
+                        'status' => AppointmentStatus::Confirmed,
+                        'reason' => $data['reason'] ?? null,
+                    ]);
+                });
+            } catch (UniqueConstraintViolationException) {
+                throw BusinessRuleException::conflict(
+                    'The selected time slot is already booked.',
+                    'SLOT_TAKEN',
+                );
+            } catch (QueryException $e) {
+                if ($this->isUniqueViolation($e)) {
                     throw BusinessRuleException::conflict(
                         'The selected time slot is already booked.',
                         'SLOT_TAKEN',
                     );
                 }
 
-                if (! $allowPatientOverlap) {
-                    $hasPatientConflict = Appointment::query()
-                        ->confirmed()
-                        ->where('patient_id', $patient->id)
-                        ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
-                        ->exists();
-
-                    if ($hasPatientConflict) {
-                        throw BusinessRuleException::conflict(
-                            'You already have a confirmed appointment during this time.',
-                            'PATIENT_OVERLAP',
-                        );
-                    }
-                }
-
-                return Appointment::create([
-                    'patient_id' => $patient->id,
-                    'doctor_id' => $doctor->id,
-                    'specialty_id' => $specialty->id,
-                    'starts_at' => $startsAt,
-                    'ends_at' => $endsAt,
-                    'status' => AppointmentStatus::Confirmed,
-                    'reason' => $data['reason'] ?? null,
-                ]);
-            });
-        } catch (UniqueConstraintViolationException) {
-            throw BusinessRuleException::conflict(
-                'The selected time slot is already booked.',
-                'SLOT_TAKEN',
-            );
-        } catch (QueryException $e) {
-            if ($this->isUniqueViolation($e)) {
-                throw BusinessRuleException::conflict(
-                    'The selected time slot is already booked.',
-                    'SLOT_TAKEN',
-                );
+                throw $e;
             }
 
-            throw $e;
-        }
+            $appointment->load([
+                'patient.user:id,name',
+                'doctor.user:id,name',
+                'specialty:id,name',
+                'tenant',
+            ]);
 
-        $appointment->load([
-            'patient.user:id,name',
-            'doctor.user:id,name',
-            'specialty:id,name',
-        ]);
+            $this->notificationService->notifyAppointmentEvent($appointment, 'appointment.confirmed');
 
-        $this->notificationService->notifyAppointmentEvent($appointment, 'appointment.confirmed');
-
-        return $appointment;
+            return $appointment;
+        });
     }
 
     public function cancel(User $actor, Appointment $appointment, ?string $reason): Appointment
     {
-        $tz = $this->settings->timezone();
-        $minHours = $this->settings->cancellationMinHours();
+        $tenant = $this->resolveAppointmentTenant($appointment);
 
-        /** @var Appointment $cancelled */
-        $cancelled = DB::transaction(function () use ($actor, $appointment, $reason, $tz, $minHours): Appointment {
-            /** @var Appointment $locked */
-            $locked = Appointment::query()
-                ->whereKey($appointment->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+        return $this->tenantContext->runFor($tenant, function () use ($actor, $appointment, $reason): Appointment {
+            $tz = $this->settings->timezone();
+            $minHours = $this->settings->cancellationMinHours();
 
-            if (! $locked->status->canTransitionTo(AppointmentStatus::Cancelled)) {
-                throw BusinessRuleException::unprocessable(
-                    'This appointment cannot be cancelled.',
-                    'INVALID_STATUS_TRANSITION',
-                );
-            }
-
-            $now = CarbonImmutable::now($tz);
-
-            if ($actor->isPatient() && $locked->starts_at->copy()->setTimezone($tz)->lt($now->addHours($minHours))) {
-                throw BusinessRuleException::unprocessable(
-                    "Appointments can only be cancelled at least {$minHours} hours in advance.",
-                    'CANCELLATION_WINDOW_CLOSED',
-                );
-            }
-
-            $locked->update([
-                'status' => AppointmentStatus::Cancelled,
-                'cancelled_at' => $now,
-                'cancelled_by' => $actor->id,
-                'cancellation_reason' => $reason,
-            ]);
-
-            return $locked;
-        });
-
-        $cancelled->load([
-            'patient.user:id,name',
-            'doctor.user:id,name',
-            'specialty:id,name',
-        ]);
-
-        $this->notificationService->notifyAppointmentEvent($cancelled, 'appointment.cancelled', [
-            'cancellation_reason' => $reason,
-            'cancelled_by' => $actor->id,
-        ]);
-
-        return $cancelled;
-    }
-
-    /**
-     * @param  array{starts_at: string, doctor_id?: int|string|null}  $data
-     */
-    public function reschedule(User $actor, Appointment $appointment, array $data): Appointment
-    {
-        $tz = $this->settings->timezone();
-        $minHours = $this->settings->cancellationMinHours();
-        $maxDays = $this->settings->bookingMaxDaysAhead();
-        $allowPatientOverlap = $this->settings->allowPatientOverlap();
-
-        $oldStartsAt = null;
-
-        try {
-            /** @var Appointment $rescheduled */
-            $rescheduled = DB::transaction(function () use (
-                $actor,
-                $appointment,
-                $data,
-                $tz,
-                $minHours,
-                $maxDays,
-                $allowPatientOverlap,
-                &$oldStartsAt,
-            ): Appointment {
-                $targetDoctorId = isset($data['doctor_id']) && $data['doctor_id'] !== null
-                    ? (int) $data['doctor_id']
-                    : $appointment->doctor_id;
-
-                $doctorIds = array_values(array_unique([$appointment->doctor_id, $targetDoctorId]));
-                sort($doctorIds);
-
-                Doctor::query()
-                    ->whereIn('id', $doctorIds)
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get();
-
+            /** @var Appointment $cancelled */
+            $cancelled = DB::transaction(function () use ($actor, $appointment, $reason, $tz, $minHours): Appointment {
                 /** @var Appointment $locked */
                 $locked = Appointment::query()
                     ->whereKey($appointment->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                if ($locked->status !== AppointmentStatus::Confirmed) {
+                if (! $locked->status->canTransitionTo(AppointmentStatus::Cancelled)) {
                     throw BusinessRuleException::unprocessable(
-                        'Only confirmed appointments can be rescheduled.',
+                        'This appointment cannot be cancelled.',
                         'INVALID_STATUS_TRANSITION',
                     );
                 }
@@ -360,186 +334,298 @@ class AppointmentService
 
                 if ($actor->isPatient() && $locked->starts_at->copy()->setTimezone($tz)->lt($now->addHours($minHours))) {
                     throw BusinessRuleException::unprocessable(
-                        "Appointments can only be rescheduled at least {$minHours} hours in advance.",
+                        "Appointments can only be cancelled at least {$minHours} hours in advance.",
                         'CANCELLATION_WINDOW_CLOSED',
                     );
                 }
 
-                /** @var Doctor $targetDoctor */
-                $targetDoctor = Doctor::query()
-                    ->with(['user', 'schedules', 'specialties'])
-                    ->findOrFail($targetDoctorId);
+                $locked->update([
+                    'status' => AppointmentStatus::Cancelled,
+                    'cancelled_at' => $now,
+                    'cancelled_by' => $actor->id,
+                    'cancellation_reason' => $reason,
+                ]);
 
-                if (! $targetDoctor->is_active || ! $targetDoctor->user?->is_active) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected doctor is not active.',
-                        'DOCTOR_INACTIVE',
-                    );
-                }
+                return $locked;
+            });
 
-                /** @var Specialty $specialty */
-                $specialty = Specialty::query()->findOrFail($locked->specialty_id);
+            $cancelled->load([
+                'patient.user:id,name',
+                'doctor.user:id,name',
+                'specialty:id,name',
+                'tenant',
+            ]);
 
-                if (! $specialty->is_active) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected specialty is not active.',
-                        'SPECIALTY_INACTIVE',
-                    );
-                }
+            $this->notificationService->notifyAppointmentEvent($cancelled, 'appointment.cancelled', [
+                'cancellation_reason' => $reason,
+                'cancelled_by' => $actor->id,
+            ]);
 
-                if (! $targetDoctor->specialties->contains('id', $specialty->id)) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected doctor does not offer this specialty.',
-                        'SPECIALTY_NOT_OFFERED',
-                    );
-                }
+            return $cancelled;
+        });
+    }
 
-                $startsAt = CarbonImmutable::parse($data['starts_at'], $tz)->setTimezone($tz);
-                $maxAllowed = $now->startOfDay()->addDays($maxDays)->endOfDay();
+    /**
+     * @param  array{starts_at: string, doctor_id?: int|string|null}  $data
+     */
+    public function reschedule(User $actor, Appointment $appointment, array $data): Appointment
+    {
+        $tenant = $this->resolveAppointmentTenant($appointment);
 
-                if ($startsAt->lte($now) || $startsAt->gt($maxAllowed)) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected appointment time is outside the allowed booking window.',
-                        'INVALID_SLOT_DATE',
-                    );
-                }
+        if (! $tenant->isActive()) {
+            throw new BusinessRuleException(
+                'This tenant is currently suspended.',
+                'TENANT_SUSPENDED',
+                403,
+            );
+        }
 
-                $slot = $this->slotGenerator->findMatchingSlot($targetDoctor->schedules, $startsAt);
+        return $this->tenantContext->runFor($tenant, function () use ($actor, $appointment, $data): Appointment {
+            $tz = $this->settings->timezone();
+            $minHours = $this->settings->cancellationMinHours();
+            $maxDays = $this->settings->bookingMaxDaysAhead();
+            $allowPatientOverlap = $this->settings->allowPatientOverlap();
 
-                if ($slot === null) {
-                    throw BusinessRuleException::unprocessable(
-                        'The selected time does not match the doctor schedule.',
-                        'SLOT_OUTSIDE_SCHEDULE',
-                    );
-                }
+            $oldStartsAt = null;
 
-                $endsAt = $slot['ends_at'];
+            try {
+                /** @var Appointment $rescheduled */
+                $rescheduled = DB::transaction(function () use (
+                    $actor,
+                    $appointment,
+                    $data,
+                    $tz,
+                    $minHours,
+                    $maxDays,
+                    $allowPatientOverlap,
+                    &$oldStartsAt,
+                ): Appointment {
+                    $targetDoctorId = isset($data['doctor_id']) && $data['doctor_id'] !== null
+                        ? (int) $data['doctor_id']
+                        : $appointment->doctor_id;
 
-                $hasBlockedSlot = BlockedSlot::query()
-                    ->where('doctor_id', $targetDoctor->id)
-                    ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
-                    ->exists();
+                    $doctorIds = array_values(array_unique([$appointment->doctor_id, $targetDoctorId]));
+                    sort($doctorIds);
 
-                if ($hasBlockedSlot) {
-                    throw BusinessRuleException::conflict(
-                        'The selected time slot is blocked.',
-                        'SLOT_BLOCKED',
-                    );
-                }
+                    Doctor::query()
+                        ->whereIn('id', $doctorIds)
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->get();
 
-                $hasDoctorConflict = Appointment::query()
-                    ->confirmed()
-                    ->where('doctor_id', $targetDoctor->id)
-                    ->whereKeyNot($locked->id)
-                    ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
-                    ->exists();
+                    /** @var Appointment $locked */
+                    $locked = Appointment::query()
+                        ->whereKey($appointment->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
 
-                if ($hasDoctorConflict) {
+                    if ($locked->status !== AppointmentStatus::Confirmed) {
+                        throw BusinessRuleException::unprocessable(
+                            'Only confirmed appointments can be rescheduled.',
+                            'INVALID_STATUS_TRANSITION',
+                        );
+                    }
+
+                    $now = CarbonImmutable::now($tz);
+
+                    if ($actor->isPatient() && $locked->starts_at->copy()->setTimezone($tz)->lt($now->addHours($minHours))) {
+                        throw BusinessRuleException::unprocessable(
+                            "Appointments can only be rescheduled at least {$minHours} hours in advance.",
+                            'CANCELLATION_WINDOW_CLOSED',
+                        );
+                    }
+
+                    /** @var Doctor $targetDoctor */
+                    $targetDoctor = Doctor::query()
+                        ->with(['user', 'schedules', 'specialties'])
+                        ->findOrFail($targetDoctorId);
+
+                    if (! $targetDoctor->is_active || ! $targetDoctor->user?->is_active) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected doctor is not active.',
+                            'DOCTOR_INACTIVE',
+                        );
+                    }
+
+                    /** @var Specialty $specialty */
+                    $specialty = Specialty::query()->findOrFail($locked->specialty_id);
+
+                    if (! $specialty->is_active) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected specialty is not active.',
+                            'SPECIALTY_INACTIVE',
+                        );
+                    }
+
+                    if (! $targetDoctor->specialties->contains('id', $specialty->id)) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected doctor does not offer this specialty.',
+                            'SPECIALTY_NOT_OFFERED',
+                        );
+                    }
+
+                    $startsAt = CarbonImmutable::parse($data['starts_at'], $tz)->setTimezone($tz);
+                    $maxAllowed = $now->startOfDay()->addDays($maxDays)->endOfDay();
+
+                    if ($startsAt->lte($now) || $startsAt->gt($maxAllowed)) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected appointment time is outside the allowed booking window.',
+                            'INVALID_SLOT_DATE',
+                        );
+                    }
+
+                    $slot = $this->slotGenerator->findMatchingSlot($targetDoctor->schedules, $startsAt);
+
+                    if ($slot === null) {
+                        throw BusinessRuleException::unprocessable(
+                            'The selected time does not match the doctor schedule.',
+                            'SLOT_OUTSIDE_SCHEDULE',
+                        );
+                    }
+
+                    $endsAt = $slot['ends_at'];
+
+                    $hasBlockedSlot = BlockedSlot::query()
+                        ->where('doctor_id', $targetDoctor->id)
+                        ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
+                        ->exists();
+
+                    if ($hasBlockedSlot) {
+                        throw BusinessRuleException::conflict(
+                            'The selected time slot is blocked.',
+                            'SLOT_BLOCKED',
+                        );
+                    }
+
+                    $hasDoctorConflict = Appointment::query()
+                        ->confirmed()
+                        ->where('doctor_id', $targetDoctor->id)
+                        ->whereKeyNot($locked->id)
+                        ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
+                        ->exists();
+
+                    if ($hasDoctorConflict) {
+                        throw BusinessRuleException::conflict(
+                            'The selected time slot is already booked.',
+                            'SLOT_TAKEN',
+                        );
+                    }
+
+                    if (! $allowPatientOverlap) {
+                        $hasPatientConflict = Appointment::withoutTenantScope()
+                            ->confirmed()
+                            ->where('patient_id', $locked->patient_id)
+                            ->whereKeyNot($locked->id)
+                            ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
+                            ->exists();
+
+                        if ($hasPatientConflict) {
+                            throw BusinessRuleException::conflict(
+                                'You already have a confirmed appointment during this time.',
+                                'PATIENT_OVERLAP',
+                            );
+                        }
+                    }
+
+                    $oldStartsAt = $locked->starts_at->copy()->setTimezone($tz);
+
+                    $locked->update([
+                        'previous_starts_at' => $oldStartsAt,
+                        'reschedule_count' => $locked->reschedule_count + 1,
+                        'doctor_id' => $targetDoctor->id,
+                        'starts_at' => $startsAt,
+                        'ends_at' => $endsAt,
+                    ]);
+
+                    return $locked;
+                });
+            } catch (UniqueConstraintViolationException) {
+                throw BusinessRuleException::conflict(
+                    'The selected time slot is already booked.',
+                    'SLOT_TAKEN',
+                );
+            } catch (QueryException $e) {
+                if ($this->isUniqueViolation($e)) {
                     throw BusinessRuleException::conflict(
                         'The selected time slot is already booked.',
                         'SLOT_TAKEN',
                     );
                 }
 
-                if (! $allowPatientOverlap) {
-                    $hasPatientConflict = Appointment::query()
-                        ->confirmed()
-                        ->where('patient_id', $locked->patient_id)
-                        ->whereKeyNot($locked->id)
-                        ->overlapping($startsAt->toIso8601String(), $endsAt->toIso8601String())
-                        ->exists();
-
-                    if ($hasPatientConflict) {
-                        throw BusinessRuleException::conflict(
-                            'You already have a confirmed appointment during this time.',
-                            'PATIENT_OVERLAP',
-                        );
-                    }
-                }
-
-                $oldStartsAt = $locked->starts_at->copy()->setTimezone($tz);
-
-                $locked->update([
-                    'previous_starts_at' => $oldStartsAt,
-                    'reschedule_count' => $locked->reschedule_count + 1,
-                    'doctor_id' => $targetDoctor->id,
-                    'starts_at' => $startsAt,
-                    'ends_at' => $endsAt,
-                ]);
-
-                return $locked;
-            });
-        } catch (UniqueConstraintViolationException) {
-            throw BusinessRuleException::conflict(
-                'The selected time slot is already booked.',
-                'SLOT_TAKEN',
-            );
-        } catch (QueryException $e) {
-            if ($this->isUniqueViolation($e)) {
-                throw BusinessRuleException::conflict(
-                    'The selected time slot is already booked.',
-                    'SLOT_TAKEN',
-                );
+                throw $e;
             }
 
-            throw $e;
-        }
+            $rescheduled->load([
+                'patient.user:id,name',
+                'doctor.user:id,name',
+                'specialty:id,name',
+                'tenant',
+            ]);
 
-        $rescheduled->load([
-            'patient.user:id,name',
-            'doctor.user:id,name',
-            'specialty:id,name',
-        ]);
+            $this->notificationService->notifyAppointmentEvent($rescheduled, 'appointment.rescheduled', [
+                'previous_starts_at' => $oldStartsAt?->toIso8601String(),
+            ]);
 
-        $this->notificationService->notifyAppointmentEvent($rescheduled, 'appointment.rescheduled', [
-            'previous_starts_at' => $oldStartsAt?->toIso8601String(),
-        ]);
-
-        return $rescheduled;
+            return $rescheduled;
+        });
     }
 
     public function updateStatus(User $actor, Appointment $appointment, AppointmentStatus $targetStatus): Appointment
     {
-        $tz = $this->settings->timezone();
+        $tenant = $this->resolveAppointmentTenant($appointment);
 
-        /** @var Appointment $updated */
-        $updated = DB::transaction(function () use ($appointment, $targetStatus, $tz): Appointment {
-            /** @var Appointment $locked */
-            $locked = Appointment::query()
-                ->whereKey($appointment->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+        return $this->tenantContext->runFor($tenant, function () use ($appointment, $targetStatus): Appointment {
+            $tz = $this->settings->timezone();
 
-            if (! $locked->status->canTransitionTo($targetStatus)) {
-                throw BusinessRuleException::unprocessable(
-                    'Invalid appointment status transition.',
-                    'INVALID_STATUS_TRANSITION',
-                );
-            }
+            /** @var Appointment $updated */
+            $updated = DB::transaction(function () use ($appointment, $targetStatus, $tz): Appointment {
+                /** @var Appointment $locked */
+                $locked = Appointment::query()
+                    ->whereKey($appointment->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-            if ($locked->starts_at->copy()->setTimezone($tz)->gt(CarbonImmutable::now($tz))) {
-                throw BusinessRuleException::unprocessable(
-                    'Cannot mark an appointment before its scheduled start time.',
-                    'INVALID_STATUS_TRANSITION',
-                );
-            }
+                if (! $locked->status->canTransitionTo($targetStatus)) {
+                    throw BusinessRuleException::unprocessable(
+                        'Invalid appointment status transition.',
+                        'INVALID_STATUS_TRANSITION',
+                    );
+                }
 
-            $locked->update([
-                'status' => $targetStatus,
+                if ($locked->starts_at->copy()->setTimezone($tz)->gt(CarbonImmutable::now($tz))) {
+                    throw BusinessRuleException::unprocessable(
+                        'Cannot mark an appointment before its scheduled start time.',
+                        'INVALID_STATUS_TRANSITION',
+                    );
+                }
+
+                $locked->update([
+                    'status' => $targetStatus,
+                ]);
+
+                return $locked;
+            });
+
+            $updated->load([
+                'patient.user:id,name',
+                'doctor.user:id,name',
+                'specialty:id,name',
+                'tenant',
             ]);
 
-            return $locked;
+            $this->notificationService->notifyAppointmentEvent($updated, 'appointment.'.$targetStatus->value);
+
+            return $updated;
         });
+    }
 
-        $updated->load([
-            'patient.user:id,name',
-            'doctor.user:id,name',
-            'specialty:id,name',
-        ]);
+    private function resolveAppointmentTenant(Appointment $appointment): Tenant
+    {
+        if ($appointment->relationLoaded('tenant') && $appointment->tenant !== null) {
+            return $appointment->tenant;
+        }
 
-        $this->notificationService->notifyAppointmentEvent($updated, 'appointment.'.$targetStatus->value);
-
-        return $updated;
+        return Tenant::query()->findOrFail($appointment->tenant_id);
     }
 
     private function parseDateBound(string $value, string $timezone, bool $endOfDay): CarbonImmutable

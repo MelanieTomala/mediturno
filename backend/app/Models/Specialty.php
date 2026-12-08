@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\TenantStatus;
 use App\Modules\Tenancy\Traits\BelongsToTenant;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -47,5 +48,10 @@ class Specialty extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
+    }
+
+    public function scopeActiveTenants(Builder $query): Builder
+    {
+        return $query->whereHas('tenant', fn (Builder $q) => $q->where('status', TenantStatus::Active->value));
     }
 }

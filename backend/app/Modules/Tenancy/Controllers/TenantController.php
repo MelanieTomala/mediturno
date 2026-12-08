@@ -3,8 +3,11 @@
 namespace App\Modules\Tenancy\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\Tenant;
 use App\Modules\Tenancy\Resources\TenantPublicResource;
 use App\Modules\Tenancy\Services\TenantContext;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class TenantController extends Controller
 {
@@ -12,8 +15,27 @@ class TenantController extends Controller
         private readonly TenantContext $tenantContext,
     ) {}
 
-    public function show(): TenantPublicResource
+    public function index(): AnonymousResourceCollection
     {
-        return new TenantPublicResource($this->tenantContext->get());
+        $tenants = Tenant::query()
+            ->active()
+            ->orderBy('name')
+            ->get();
+
+        return TenantPublicResource::collection($tenants);
+    }
+
+    public function show(): TenantPublicResource|JsonResponse
+    {
+        $tenant = $this->tenantContext->get();
+
+        if ($tenant === null) {
+            return response()->json([
+                'message' => 'A tenant identifier is required.',
+                'code' => 'TENANT_REQUIRED',
+            ], 400);
+        }
+
+        return new TenantPublicResource($tenant);
     }
 }

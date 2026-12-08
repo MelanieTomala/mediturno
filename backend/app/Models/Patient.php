@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Modules\Tenancy\Traits\BelongsToTenant;
+use App\Modules\Tenancy\Scopes\UserTenantScope;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,13 +10,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Patient extends Model
 {
-    use BelongsToTenant, HasFactory;
+    use HasFactory;
 
     /**
      * @var list<string>
      */
     protected $fillable = [
-        'tenant_id',
         'user_id',
         'document_number',
         'birth_date',
@@ -35,7 +34,7 @@ class Patient extends Model
 
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withoutGlobalScope(UserTenantScope::class);
     }
 
     public function appointments(): HasMany

@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
-| MediTurno API v1
+| MediTurno API v1 — Unified Marketplace Multi-Tenant
 |--------------------------------------------------------------------------
 |
 | All routes are prefixed with /api/v1. Contract: docs/api.md.
@@ -32,8 +32,19 @@ Route::prefix('v1')->group(function () {
         'time' => now()->toIso8601String(),
     ]));
 
-    // Central administration routes (no tenant resolution; super_admin only)
+    // Public list of active clinics for marketplace filtering
+    Route::get('/tenants', [TenantController::class, 'index']);
+
+    // Single-clinic metadata & branding (explicit slug or auto-resolved for authenticated admin/doctor)
+    Route::middleware('tenant.optional')->get('/tenant', [TenantController::class, 'show']);
+
+    // Unified authentication (no tenant header required)
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
+
+    // Central administration routes (super_admin only)
     Route::prefix('central')->group(function () {
+        // Backwards-compatible login alias for central super_admin
         Route::post('/auth/login', [CentralAuthController::class, 'login'])->middleware('throttle:login');
 
         Route::middleware(['auth:sanctum', 'role:super_admin'])->group(function () {
@@ -49,32 +60,39 @@ Route::prefix('v1')->group(function () {
         });
     });
 
-    // Tenant-scoped routes
-    Route::middleware('tenant')->group(function () {
-        // Public tenant metadata & branding
-        Route::get('/tenant', [TenantController::class, 'show']);
-
-        // Auth (public)
-        Route::post('/auth/register', [AuthController::class, 'register']);
-        Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
-
-        // Public catalog
+    // Public unified marketplace catalog (optional tenant filter via header, query param, or subdomain)
+    Route::middleware('tenant.optional')->group(function () {
         Route::get('/specialties', [SpecialtyController::class, 'index']);
         Route::get('/specialties/{specialty}', [SpecialtyController::class, 'show']);
         Route::get('/doctors', [DoctorController::class, 'index']);
         Route::get('/doctors/{doctor}', [DoctorController::class, 'show']);
+    });
 
-        // Authenticated tenant routes
-        Route::middleware(['auth:sanctum', 'tenant.match', 'role'])->group(function () {
-            Route::post('/auth/logout', [AuthController::class, 'logout']);
-            Route::get('/me', [AuthController::class, 'me']);
-            Route::put('/me', [AuthController::class, 'updateMe']);
+    // Authenticated routes (automatically resolves clinic TenantContext for admin/doctor; global for patient/super_admin)
+    Route::middleware(['auth:sanctum', 'tenant.auth', 'role'])->group(function () {
+        Route::post('/auth/logout', [AuthController::class, 'logout']);
+        Route::get('/me', [AuthController::class, 'me']);
+        Route::put('/me', [AuthController::class, 'updateMe']);
 
-            // Doctor profile update (admin or doctor owner via DoctorPolicy)
+        // Availability, schedules (read), & appointments (patients deduce tenant from doctor/appointment; clinic staff are auto-scoped)
+        Route::get('/doctors/{doctor}/schedules', [ScheduleController::class, 'index']);
+        Route::get('/doctors/{doctor}/availability', [AvailabilityController::class, 'show']);
+        Route::get('/appointments', [AppointmentController::class, 'index']);
+        Route::get('/appointments/{appointment}', [AppointmentController::class, 'show']);
+        Route::post('/appointments', [AppointmentController::class, 'store']);
+        Route::patch('/appointments/{appointment}/cancel', [AppointmentController::class, 'cancel']);
+        Route::patch('/appointments/{appointment}/reschedule', [AppointmentController::class, 'reschedule']);
+        Route::patch('/appointments/{appointment}/status', [AppointmentController::class, 'updateStatus']);
+
+        // Notifications (strictly user-scoped; consolidated across clinics for patients)
+        Route::get('/notifications', [NotificationController::class, 'index']);
+        Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
+        Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markAsRead']);
+
+        // Clinic staff routes (admin or doctor, strictly scoped to their clinic)
+        Route::middleware('role:admin,doctor')->group(function () {
             Route::put('/doctors/{doctor}', [DoctorController::class, 'update']);
 
-            // Doctor schedules & blocked slots
-            Route::get('/doctors/{doctor}/schedules', [ScheduleController::class, 'index']);
             Route::post('/doctors/{doctor}/schedules', [ScheduleController::class, 'store']);
             Route::put('/schedules/{schedule}', [ScheduleController::class, 'update']);
             Route::delete('/schedules/{schedule}', [ScheduleController::class, 'destroy']);
@@ -82,39 +100,25 @@ Route::prefix('v1')->group(function () {
             Route::get('/doctors/{doctor}/blocked-slots', [BlockedSlotController::class, 'index']);
             Route::post('/doctors/{doctor}/blocked-slots', [BlockedSlotController::class, 'store']);
             Route::delete('/blocked-slots/{blockedSlot}', [BlockedSlotController::class, 'destroy']);
+        });
 
-            // Availability & appointments
-            Route::get('/doctors/{doctor}/availability', [AvailabilityController::class, 'show']);
-            Route::get('/appointments', [AppointmentController::class, 'index']);
-            Route::get('/appointments/{appointment}', [AppointmentController::class, 'show']);
-            Route::post('/appointments', [AppointmentController::class, 'store']);
-            Route::patch('/appointments/{appointment}/cancel', [AppointmentController::class, 'cancel']);
-            Route::patch('/appointments/{appointment}/reschedule', [AppointmentController::class, 'reschedule']);
-            Route::patch('/appointments/{appointment}/status', [AppointmentController::class, 'updateStatus']);
+        // Clinic admin-only routes (strictly scoped to their clinic)
+        Route::middleware('role:admin')->group(function () {
+            Route::post('/specialties', [SpecialtyController::class, 'store']);
+            Route::put('/specialties/{specialty}', [SpecialtyController::class, 'update']);
+            Route::patch('/specialties/{specialty}/deactivate', [SpecialtyController::class, 'deactivate']);
+            Route::patch('/specialties/{specialty}/activate', [SpecialtyController::class, 'activate']);
 
-            // Notifications
-            Route::get('/notifications', [NotificationController::class, 'index']);
-            Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
-            Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markAsRead']);
+            Route::post('/doctors', [DoctorController::class, 'store']);
 
-            // Admin-only routes
-            Route::middleware('role:admin')->group(function () {
-                Route::post('/specialties', [SpecialtyController::class, 'store']);
-                Route::put('/specialties/{specialty}', [SpecialtyController::class, 'update']);
-                Route::patch('/specialties/{specialty}/deactivate', [SpecialtyController::class, 'deactivate']);
-                Route::patch('/specialties/{specialty}/activate', [SpecialtyController::class, 'activate']);
+            Route::get('/admin/dashboard', [AdminDashboardController::class, 'dashboard']);
+            Route::get('/admin/occupancy', [AdminDashboardController::class, 'occupancy']);
 
-                Route::post('/doctors', [DoctorController::class, 'store']);
-
-                Route::get('/admin/dashboard', [AdminDashboardController::class, 'dashboard']);
-                Route::get('/admin/occupancy', [AdminDashboardController::class, 'occupancy']);
-
-                Route::get('/admin/users', [AdminUserController::class, 'index']);
-                Route::get('/admin/users/{user}', [AdminUserController::class, 'show']);
-                Route::post('/admin/users', [AdminUserController::class, 'store']);
-                Route::put('/admin/users/{user}', [AdminUserController::class, 'update']);
-                Route::patch('/admin/users/{user}/toggle-active', [AdminUserController::class, 'toggleActive']);
-            });
+            Route::get('/admin/users', [AdminUserController::class, 'index']);
+            Route::get('/admin/users/{user}', [AdminUserController::class, 'show']);
+            Route::post('/admin/users', [AdminUserController::class, 'store']);
+            Route::put('/admin/users/{user}', [AdminUserController::class, 'update']);
+            Route::patch('/admin/users/{user}/toggle-active', [AdminUserController::class, 'toggleActive']);
         });
     });
 });

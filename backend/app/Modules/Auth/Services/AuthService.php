@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Exceptions\BusinessRuleException;
 use App\Models\Patient;
 use App\Models\User;
+use App\Modules\Tenancy\Scopes\TenantScope;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -13,7 +14,7 @@ use Illuminate\Support\Facades\Hash;
 class AuthService
 {
     /**
-     * Registers a new patient account (user + patient profile) atomically.
+     * Registers a new global patient account (user + patient profile) atomically.
      *
      * @param  array<string, mixed>  $data
      * @return array{user: User, token: string}
@@ -22,6 +23,7 @@ class AuthService
     {
         $user = DB::transaction(function () use ($data): User {
             $user = User::create([
+                'tenant_id' => null,
                 'name' => $data['name'],
                 'email' => mb_strtolower(trim($data['email'])),
                 'password' => $data['password'],
@@ -39,14 +41,14 @@ class AuthService
             return $user;
         });
 
-        $user->load(['patient', 'doctor']);
+        $this->loadRoleRelations($user);
         $token = $user->createToken('api')->plainTextToken;
 
         return ['user' => $user, 'token' => $token];
     }
 
     /**
-     * Authenticates a user and returns a fresh Sanctum Bearer token.
+     * Authenticates any user role (super_admin, admin, doctor, patient) and returns a Sanctum Bearer token.
      *
      * @return array{user: User, token: string}
      */
@@ -55,7 +57,10 @@ class AuthService
         $normalizedEmail = mb_strtolower(trim($email));
 
         /** @var User|null $user */
-        $user = User::whereRaw('lower(email) = ?', [$normalizedEmail])->first();
+        $user = User::withoutTenantScope()
+            ->with('tenant')
+            ->whereRaw('lower(email) = ?', [$normalizedEmail])
+            ->first();
 
         if (! $user || ! Hash::check($password, $user->password)) {
             throw new AuthenticationException('Invalid credentials.');
@@ -69,7 +74,17 @@ class AuthService
             );
         }
 
-        $user->load(['patient', 'doctor']);
+        if ($user->isAdmin() || $user->isDoctor()) {
+            if ($user->tenant === null || ! $user->tenant->isActive()) {
+                throw new BusinessRuleException(
+                    'This tenant is currently suspended.',
+                    'TENANT_SUSPENDED',
+                    403,
+                );
+            }
+        }
+
+        $this->loadRoleRelations($user);
         $token = $user->createToken('api')->plainTextToken;
 
         return ['user' => $user, 'token' => $token];
@@ -87,7 +102,7 @@ class AuthService
      */
     public function updateProfile(User $user, array $data): User
     {
-        return DB::transaction(function () use ($user, $data): User {
+        $updated = DB::transaction(function () use ($user, $data): User {
             $userUpdates = [];
 
             if (array_key_exists('name', $data)) {
@@ -111,7 +126,25 @@ class AuthService
                 $user->doctor->update(['phone' => $data['phone']]);
             }
 
-            return $user->fresh(['patient', 'doctor']);
+            return $user->refresh();
         });
+
+        $this->loadRoleRelations($updated);
+
+        return $updated;
+    }
+
+    public function loadRoleRelations(User $user): void
+    {
+        if ($user->isPatient()) {
+            $user->load('patient');
+        } elseif ($user->isDoctor()) {
+            $user->load([
+                'tenant',
+                'doctor' => fn ($query) => $query->withoutGlobalScope(TenantScope::class),
+            ]);
+        } elseif ($user->isAdmin()) {
+            $user->load('tenant');
+        }
     }
 }

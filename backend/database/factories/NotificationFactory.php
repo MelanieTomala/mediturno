@@ -19,8 +19,8 @@ class NotificationFactory extends Factory
     public function definition(): array
     {
         return [
-            'tenant_id' => fn () => app(TenantContext::class)->id() ?? Tenant::factory()->create()->id,
-            'user_id' => fn (array $attributes) => User::factory()->create(['tenant_id' => $attributes['tenant_id']])->id,
+            'tenant_id' => fn () => app(TenantContext::class)->id(),
+            'user_id' => fn () => User::factory()->patient()->create()->id,
             'type' => 'appointment.confirmed',
             'data' => [
                 'appointment_id' => fake()->numberBetween(1, 500),

@@ -3,6 +3,7 @@
 namespace App\Modules\Tenancy\Requests;
 
 use App\Models\Tenant;
+use App\Models\User;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -75,7 +76,17 @@ class StoreTenantRequest extends FormRequest
             'settings.branding.logo_url' => ['sometimes', 'nullable', 'url', 'max:2048'],
             'admin' => ['required', 'array'],
             'admin.name' => ['required', 'string', 'max:120'],
-            'admin.email' => ['required', 'string', 'email', 'max:255'],
+            'admin.email' => [
+                'required',
+                'string',
+                'email',
+                'max:255',
+                function (string $attribute, mixed $value, Closure $fail): void {
+                    if (is_string($value) && User::withoutTenantScope()->whereRaw('lower(email) = ?', [mb_strtolower($value)])->exists()) {
+                        $fail('The admin email has already been taken.');
+                    }
+                },
+            ],
             'admin.password' => ['required', 'string', 'min:8'],
         ];
     }

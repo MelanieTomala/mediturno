@@ -48,7 +48,8 @@ class AuthController extends Controller
 
     public function me(Request $request): UserResource
     {
-        $user = $request->user()->load(['patient', 'doctor']);
+        $user = $request->user();
+        $this->authService->loadRoleRelations($user);
 
         return new UserResource($user);
     }

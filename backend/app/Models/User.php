@@ -36,7 +36,9 @@ class User extends Authenticatable
         static::addGlobalScope(new UserTenantScope);
 
         static::creating(function (User $user): void {
-            if ($user->role === Role::SuperAdmin) {
+            if ($user->role === Role::SuperAdmin || $user->role === Role::Patient) {
+                $user->tenant_id = null;
+
                 return;
             }
 

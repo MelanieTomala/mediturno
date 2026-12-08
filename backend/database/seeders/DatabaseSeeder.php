@@ -16,36 +16,50 @@ use App\Models\User;
 use App\Modules\Tenancy\Services\TenantContext;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Collection;
 
 class DatabaseSeeder extends Seeder
 {
     /**
-     * Seed the application's database with multi-tenant academic demo data.
+     * Seed the application's database with unified marketplace multi-tenant demo data.
      *
      * Central account (password: "password"):
      * - Super Admin: superadmin@mediturno.test
      *
+     * Global patient account (password: "password"):
+     * - Patient: patient@mediturno.test (appointments across both Clínica Norte & Clínica Sur)
+     *
      * Clinic 1 — clinica-norte (password: "password"):
-     * - Admin:   admin@mediturno.test
-     * - Doctor:  doctor@mediturno.test
-     * - Patient: patient@mediturno.test
+     * - Admin:  admin@mediturno.test
+     * - Doctor: doctor@mediturno.test
      *
      * Clinic 2 — clinica-sur (password: "password"):
-     * - Admin:   admin@clinicasur.test
-     * - Doctor:  doctor@clinicasur.test
-     * - Patient: patient@clinicasur.test
+     * - Admin:  admin@clinicasur.test
+     * - Doctor: doctor@clinicasur.test
      */
     public function run(): void
     {
-        // Central platform super administrator (tenant_id = null)
+        // 1. Central platform super administrator (tenant_id = null)
         User::factory()->superAdmin()->create([
             'name' => 'Super Admin MediTurno',
             'email' => 'superadmin@mediturno.test',
         ]);
 
-        /** @var TenantContext $tenantContext */
-        $tenantContext = app(TenantContext::class);
+        // 2. Global marketplace patients (tenant_id = null)
+        $demoPatientUser = User::factory()->patient()->create([
+            'name' => 'Ana Torres',
+            'email' => 'patient@mediturno.test',
+        ]);
 
+        $demoPatient = Patient::factory()->for($demoPatientUser)->create([
+            'document_number' => '0912345678',
+        ]);
+
+        /** @var Collection<int, Patient> $globalPatients */
+        $globalPatients = collect([$demoPatient])
+            ->merge(Patient::factory()->count(50)->create());
+
+        // 3. Clinics (Tenants)
         $norte = Tenant::create([
             'name' => 'Clínica MediTurno Norte',
             'slug' => 'clinica-norte',
@@ -80,7 +94,10 @@ class DatabaseSeeder extends Seeder
             ],
         ]);
 
-        $tenantContext->runFor($norte, function () use ($norte): void {
+        /** @var TenantContext $tenantContext */
+        $tenantContext = app(TenantContext::class);
+
+        $tenantContext->runFor($norte, function () use ($norte, $globalPatients): void {
             $this->seedClinic(
                 tenant: $norte,
                 adminEmail: 'admin@mediturno.test',
@@ -88,12 +105,9 @@ class DatabaseSeeder extends Seeder
                 doctorEmail: 'doctor@mediturno.test',
                 doctorName: 'Dr. Luis Mena',
                 doctorLicense: 'MSP-100001',
-                patientEmail: 'patient@mediturno.test',
-                patientName: 'Ana Torres',
-                patientDocument: '0912345678',
                 specialtyCount: 10,
                 doctorCount: 20,
-                patientCount: 50,
+                patients: $globalPatients,
                 distribution: [
                     AppointmentStatus::Confirmed->value => 90,
                     AppointmentStatus::Cancelled->value => 30,
@@ -102,10 +116,11 @@ class DatabaseSeeder extends Seeder
                 ],
                 blockedSlotDoctors: 5,
                 notificationLimit: 10,
+                demoSlotOffsetDays: 2,
             );
         });
 
-        $tenantContext->runFor($sur, function () use ($sur): void {
+        $tenantContext->runFor($sur, function () use ($sur, $globalPatients): void {
             $this->seedClinic(
                 tenant: $sur,
                 adminEmail: 'admin@clinicasur.test',
@@ -113,12 +128,9 @@ class DatabaseSeeder extends Seeder
                 doctorEmail: 'doctor@clinicasur.test',
                 doctorName: 'Dra. Sofía Paredes',
                 doctorLicense: 'MSP-200001',
-                patientEmail: 'patient@clinicasur.test',
-                patientName: 'Carlos Vega',
-                patientDocument: '0923456789',
                 specialtyCount: 5,
                 doctorCount: 5,
-                patientCount: 10,
+                patients: $globalPatients,
                 distribution: [
                     AppointmentStatus::Confirmed->value => 14,
                     AppointmentStatus::Cancelled->value => 4,
@@ -127,11 +139,13 @@ class DatabaseSeeder extends Seeder
                 ],
                 blockedSlotDoctors: 2,
                 notificationLimit: 6,
+                demoSlotOffsetDays: 5,
             );
         });
     }
 
     /**
+     * @param  Collection<int, Patient>  $patients
      * @param  array<string, int>  $distribution
      */
     private function seedClinic(
@@ -141,15 +155,13 @@ class DatabaseSeeder extends Seeder
         string $doctorEmail,
         string $doctorName,
         string $doctorLicense,
-        string $patientEmail,
-        string $patientName,
-        string $patientDocument,
         int $specialtyCount,
         int $doctorCount,
-        int $patientCount,
+        Collection $patients,
         array $distribution,
         int $blockedSlotDoctors,
         int $notificationLimit,
+        int $demoSlotOffsetDays,
     ): void {
         // 1. Clinic admin
         User::factory()->admin()->forTenant($tenant)->create([
@@ -222,19 +234,7 @@ class DatabaseSeeder extends Seeder
             }
         });
 
-        // 4. Patients
-        $demoPatientUser = User::factory()->patient()->forTenant($tenant)->create([
-            'name' => $patientName,
-            'email' => $patientEmail,
-        ]);
-
-        $patients = collect([
-            Patient::factory()->forTenant($tenant)->for($demoPatientUser)->create([
-                'document_number' => $patientDocument,
-            ]),
-        ])->merge(Patient::factory()->forTenant($tenant)->count(max(0, $patientCount - 1))->create());
-
-        // 5. Appointments across all statuses without violating unique partial index
+        // 4. Appointments across all statuses using global patients
         $doctors = Doctor::with('specialties')->get();
         $usedConfirmedSlots = [];
         $notificationsCreated = 0;
@@ -250,9 +250,17 @@ class DatabaseSeeder extends Seeder
                 /** @var Specialty $specialty */
                 $specialty = $doctor->specialties->random();
 
-                // Place two confirmed appointments today for the demo doctor so today's agenda is populated.
-                if ($status === AppointmentStatus::Confirmed && $i < 2) {
-                    $todaySlot = now()->setTime(9 + $i, 0, 0);
+                // Place confirmed appointments on deterministic days for the demo patient & doctor
+                // so the demo patient immediately has a consolidated non-overlapping multi-clinic history.
+                if ($status === AppointmentStatus::Confirmed && $i === 0) {
+                    $demoSlot = $this->nextWeekday(now()->addDays($demoSlotOffsetDays))->setTime(9, 0, 0);
+                    $key = $doctor->id.'|'.$demoSlot->toIso8601String();
+                    $start = isset($usedConfirmedSlots[$key])
+                        ? $this->pickSlot($doctor->id, $status, $usedConfirmedSlots)
+                        : $demoSlot;
+                    $usedConfirmedSlots[$doctor->id.'|'.$start->toIso8601String()] = true;
+                } elseif ($status === AppointmentStatus::Confirmed && $i === 1) {
+                    $todaySlot = now()->setTime(10, 0, 0);
                     $key = $doctor->id.'|'.$todaySlot->toIso8601String();
                     $start = isset($usedConfirmedSlots[$key])
                         ? $this->pickSlot($doctor->id, $status, $usedConfirmedSlots)

@@ -12,6 +12,8 @@ use App\Modules\Appointments\Requests\StoreAppointmentRequest;
 use App\Modules\Appointments\Requests\UpdateAppointmentStatusRequest;
 use App\Modules\Appointments\Resources\AppointmentResource;
 use App\Modules\Appointments\Services\AppointmentService;
+use App\Modules\Tenancy\Scopes\TenantScope;
+use App\Modules\Tenancy\Scopes\UserTenantScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -39,8 +41,13 @@ class AppointmentController extends Controller
 
         $appointment->load([
             'patient.user:id,name',
-            'doctor.user:id,name',
-            'specialty:id,name',
+            'doctor' => fn ($query) => $query
+                ->withoutGlobalScope(TenantScope::class)
+                ->with(['user' => fn ($u) => $u->withoutGlobalScope(UserTenantScope::class)->select(['id', 'name'])]),
+            'specialty' => fn ($query) => $query
+                ->withoutGlobalScope(TenantScope::class)
+                ->select(['id', 'name']),
+            'tenant',
         ]);
 
         return new AppointmentResource($appointment);

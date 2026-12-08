@@ -24,6 +24,11 @@ class DoctorResource extends JsonResource
             'phone' => $this->phone,
             'bio' => $this->bio,
             'is_active' => $this->is_active,
+            'tenant' => $this->whenLoaded('tenant', fn () => $this->tenant ? [
+                'id' => $this->tenant->id,
+                'name' => $this->tenant->name,
+                'slug' => $this->tenant->slug,
+            ] : null),
             'specialties' => $this->whenLoaded(
                 'specialties',
                 fn () => $this->specialties->map(fn (Specialty $specialty) => [

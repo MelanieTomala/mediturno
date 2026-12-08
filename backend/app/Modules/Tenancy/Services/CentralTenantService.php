@@ -114,9 +114,9 @@ class CentralTenantService
                 'tenants' => $activeTenants + $suspendedTenants,
                 'active_tenants' => $activeTenants,
                 'suspended_tenants' => $suspendedTenants,
-                'users' => User::withoutTenantScope()->whereNotNull('tenant_id')->count(),
+                'users' => User::withoutTenantScope()->where('role', '<>', Role::SuperAdmin->value)->count(),
                 'doctors' => Doctor::withoutTenantScope()->count(),
-                'patients' => Patient::withoutTenantScope()->count(),
+                'patients' => Patient::query()->count(),
                 'appointments' => Appointment::withoutTenantScope()->count(),
             ],
         ];

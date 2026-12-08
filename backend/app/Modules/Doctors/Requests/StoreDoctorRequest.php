@@ -37,7 +37,7 @@ class StoreDoctorRequest extends FormRequest
                 'email',
                 'max:255',
                 function (string $attribute, mixed $value, Closure $fail): void {
-                    if (is_string($value) && User::whereRaw('lower(email) = ?', [mb_strtolower($value)])->exists()) {
+                    if (is_string($value) && User::withoutTenantScope()->whereRaw('lower(email) = ?', [mb_strtolower($value)])->exists()) {
                         $fail('The email has already been taken.');
                     }
                 },

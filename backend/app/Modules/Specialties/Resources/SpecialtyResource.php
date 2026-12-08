@@ -21,6 +21,11 @@ class SpecialtyResource extends JsonResource
             'name' => $this->name,
             'description' => $this->description,
             'is_active' => $this->is_active,
+            'tenant' => $this->whenLoaded('tenant', fn () => $this->tenant ? [
+                'id' => $this->tenant->id,
+                'name' => $this->tenant->name,
+                'slug' => $this->tenant->slug,
+            ] : null),
         ];
     }
 }

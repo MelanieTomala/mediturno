@@ -2,12 +2,14 @@
 
 namespace App\Modules\Schedules\Controllers;
 
+use App\Exceptions\BusinessRuleException;
 use App\Http\Controllers\Controller;
 use App\Models\Doctor;
 use App\Models\Schedule;
 use App\Modules\Schedules\Requests\UpsertScheduleRequest;
 use App\Modules\Schedules\Resources\ScheduleResource;
 use App\Modules\Schedules\Services\ScheduleService;
+use App\Modules\Tenancy\Services\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -17,11 +19,29 @@ class ScheduleController extends Controller
 {
     public function __construct(
         private readonly ScheduleService $scheduleService,
+        private readonly TenantContext $tenantContext,
     ) {}
 
-    public function index(Doctor $doctor): AnonymousResourceCollection
+    public function index(int $doctor): AnonymousResourceCollection
     {
-        return ScheduleResource::collection($this->scheduleService->listForDoctor($doctor));
+        $doctorModel = $this->tenantContext->hasTenant()
+            ? Doctor::query()->with('tenant')->findOrFail($doctor)
+            : Doctor::withoutTenantScope()->with('tenant')->findOrFail($doctor);
+
+        if ($doctorModel->tenant === null || ! $doctorModel->tenant->isActive()) {
+            throw new BusinessRuleException(
+                'This tenant is currently suspended.',
+                'TENANT_SUSPENDED',
+                403,
+            );
+        }
+
+        $schedules = $this->tenantContext->runFor(
+            $doctorModel->tenant,
+            fn () => $this->scheduleService->listForDoctor($doctorModel),
+        );
+
+        return ScheduleResource::collection($schedules);
     }
 
     public function store(UpsertScheduleRequest $request, Doctor $doctor): JsonResponse

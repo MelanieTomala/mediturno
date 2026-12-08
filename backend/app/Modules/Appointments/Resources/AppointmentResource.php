@@ -21,13 +21,23 @@ class AppointmentResource extends JsonResource
     {
         /** @var TenantSettingsResolver $settings */
         $settings = app(TenantSettingsResolver::class);
-        $tz = $settings->timezone();
+
+        $tenant = $this->relationLoaded('tenant') ? $this->tenant : null;
+
+        $tz = ($tenant !== null && is_string($tenant->timezone) && $tenant->timezone !== '')
+            ? $tenant->timezone
+            : $settings->timezone();
+
+        $minHoursValue = $tenant?->setting('cancellation_min_hours');
+        $minHours = $minHoursValue !== null
+            ? (int) $minHoursValue
+            : $settings->cancellationMinHours();
+
         $startsAt = $this->starts_at->copy()->setTimezone($tz);
         $endsAt = $this->ends_at->copy()->setTimezone($tz);
 
         $user = $request->user();
         $isConfirmed = $this->status === AppointmentStatus::Confirmed;
-        $minHours = $settings->cancellationMinHours();
         $withinPatientWindow = $startsAt->gte(CarbonImmutable::now($tz)->addHours($minHours));
 
         $canCancel = $user !== null
@@ -46,6 +56,11 @@ class AppointmentResource extends JsonResource
             'starts_at' => $startsAt->toIso8601String(),
             'ends_at' => $endsAt->toIso8601String(),
             'reason' => $this->reason,
+            'tenant' => $this->whenLoaded('tenant', fn () => $this->tenant ? [
+                'id' => $this->tenant->id,
+                'name' => $this->tenant->name,
+                'slug' => $this->tenant->slug,
+            ] : null),
             'patient' => [
                 'id' => $this->patient->id,
                 'name' => $this->patient->user->name,

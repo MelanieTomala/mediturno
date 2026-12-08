@@ -4,7 +4,6 @@ namespace App\Modules\Admin\Requests;
 
 use App\Enums\Role;
 use App\Models\User;
-use App\Modules\Tenancy\Services\TenantContext;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -30,8 +29,6 @@ class StoreAdminUserRequest extends FormRequest
      */
     public function rules(): array
     {
-        $tenantId = app(TenantContext::class)->id();
-
         $rules = [
             'name' => ['required', 'string', 'max:255'],
             'email' => [
@@ -39,7 +36,7 @@ class StoreAdminUserRequest extends FormRequest
                 'email',
                 'max:255',
                 function (string $attribute, mixed $value, Closure $fail): void {
-                    if (is_string($value) && User::whereRaw('lower(email) = ?', [mb_strtolower($value)])->exists()) {
+                    if (is_string($value) && User::withoutTenantScope()->whereRaw('lower(email) = ?', [mb_strtolower($value)])->exists()) {
                         $fail('The email has already been taken.');
                     }
                 },
@@ -54,7 +51,7 @@ class StoreAdminUserRequest extends FormRequest
                 'required',
                 'string',
                 'max:30',
-                Rule::unique('patients', 'document_number')->where('tenant_id', $tenantId),
+                Rule::unique('patients', 'document_number'),
             ];
             $rules['birth_date'] = ['nullable', 'date', 'before:today'];
             $rules['phone'] = ['nullable', 'string', 'max:30'];
