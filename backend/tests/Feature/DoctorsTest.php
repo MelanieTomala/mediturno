@@ -43,8 +43,8 @@ class DoctorsTest extends TestCase
                 'meta',
             ]);
 
-        // Constant query count (tenant + count + doctors + users + specialties), never proportional to 12 doctors.
-        $this->assertLessThanOrEqual(6, count($queries), 'Detected N+1 queries on GET /doctors');
+        // Constant query count (tenant + count + doctors + users + specialties + tenant eager-load), never proportional to 12 doctors.
+        $this->assertLessThanOrEqual(7, count($queries), 'Detected N+1 queries on GET /doctors');
         $this->assertArrayNotHasKey('email', $response->json('data.0'));
     }
 

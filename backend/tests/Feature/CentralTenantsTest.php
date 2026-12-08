@@ -20,7 +20,7 @@ class CentralTenantsTest extends TestCase
 
     protected bool $autoTenant = false;
 
-    public function test_central_login_succeeds_for_super_admin_and_rejects_clinic_users(): void
+    public function test_super_admin_can_login_via_both_unified_and_central_endpoints_and_central_rejects_clinic_users(): void
     {
         $superAdmin = User::factory()->superAdmin()->create([
             'email' => 'superadmin@mediturno.test',
@@ -33,6 +33,18 @@ class CentralTenantsTest extends TestCase
             'password' => 'secret123',
         ]);
 
+        // Unified login works for super_admin
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'superadmin@mediturno.test',
+            'password' => 'secret123',
+        ])
+            ->assertOk()
+            ->assertJsonStructure(['token', 'user'])
+            ->assertJsonPath('user.id', $superAdmin->id)
+            ->assertJsonPath('user.role', Role::SuperAdmin->value)
+            ->assertJsonPath('user.tenant', null);
+
+        // Central login alias also works for super_admin
         $this->postJson('/api/v1/central/auth/login', [
             'email' => 'superadmin@mediturno.test',
             'password' => 'secret123',
@@ -53,7 +65,7 @@ class CentralTenantsTest extends TestCase
         ])->assertStatus(401);
     }
 
-    public function test_super_admin_can_create_tenant_atomically_with_initial_admin_who_can_log_in(): void
+    public function test_super_admin_can_create_tenant_atomically_with_initial_admin_who_can_log_in_without_header(): void
     {
         $superAdmin = User::factory()->superAdmin()->create();
         $token = $superAdmin->createToken('central-api')->plainTextToken;
@@ -87,15 +99,15 @@ class CentralTenantsTest extends TestCase
             'role' => Role::Admin->value,
         ]);
 
-        // Newly created clinic admin can immediately authenticate under the new tenant.
-        $this->withHeader('X-Tenant-Slug', 'clinica-este')
-            ->postJson('/api/v1/auth/login', [
-                'email' => 'admin@clinicaeste.test',
-                'password' => 'password123',
-            ])
+        // Newly created clinic admin logs in via unified login without X-Tenant-Slug and receives their tenant.
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'admin@clinicaeste.test',
+            'password' => 'password123',
+        ])
             ->assertOk()
             ->assertJsonPath('user.email', 'admin@clinicaeste.test')
-            ->assertJsonPath('user.role', Role::Admin->value);
+            ->assertJsonPath('user.role', Role::Admin->value)
+            ->assertJsonPath('user.tenant.slug', 'clinica-este');
     }
 
     public function test_reserved_and_duplicate_slugs_are_rejected_with_422(): void
@@ -150,28 +162,45 @@ class CentralTenantsTest extends TestCase
             ->assertJsonPath('settings.branding.primary_color', '#0f766e');
     }
 
-    public function test_super_admin_can_suspend_and_reactivate_tenant_with_immediate_effect(): void
+    public function test_super_admin_suspend_and_reactivate_hides_and_restores_clinic_in_public_marketplace(): void
     {
         $superAdmin = User::factory()->superAdmin()->create();
         $token = $superAdmin->createToken('central-api')->plainTextToken;
 
         $tenant = Tenant::factory()->create(['slug' => 'clinica-toggle']);
+        $specialty = Specialty::factory()->forTenant($tenant)->create(['name' => 'Cardiología Toggle']);
+        $doctor = Doctor::factory()->forTenant($tenant)->create();
+        $doctor->syncSpecialties([$specialty->id]);
 
+        // Visible before suspension
+        $this->getJson('/api/v1/doctors')->assertOk()->assertJsonPath('meta.total', 1);
+        $this->getJson('/api/v1/specialties')->assertOk()->assertJsonCount(1);
+        $this->getJson('/api/v1/tenants')->assertOk()->assertJsonCount(1);
+
+        // Suspend clinic
         $this->withToken($token)
             ->patchJson("/api/v1/central/tenants/{$tenant->id}/suspend")
             ->assertOk()
             ->assertJsonPath('status', TenantStatus::Suspended->value);
+
+        // Immediately hidden from public marketplace & rejected on explicit slug
+        $this->getJson('/api/v1/doctors')->assertOk()->assertJsonPath('meta.total', 0);
+        $this->getJson('/api/v1/specialties')->assertOk()->assertJsonCount(0);
+        $this->getJson('/api/v1/tenants')->assertOk()->assertJsonCount(0);
 
         $this->withHeader('X-Tenant-Slug', $tenant->slug)
             ->getJson('/api/v1/tenant')
             ->assertStatus(403)
             ->assertJsonPath('code', 'TENANT_SUSPENDED');
 
+        // Reactivate clinic
         $this->withToken($token)
             ->patchJson("/api/v1/central/tenants/{$tenant->id}/activate")
             ->assertOk()
             ->assertJsonPath('status', TenantStatus::Active->value);
 
+        $this->getJson('/api/v1/doctors')->assertOk()->assertJsonPath('meta.total', 1);
+        $this->getJson('/api/v1/specialties')->assertOk()->assertJsonCount(1);
         $this->withHeader('X-Tenant-Slug', $tenant->slug)
             ->getJson('/api/v1/tenant')
             ->assertOk()
@@ -186,14 +215,15 @@ class CentralTenantsTest extends TestCase
         $activeTenant = Tenant::factory()->create();
         Tenant::factory()->suspended()->create();
 
+        $patient = Patient::factory()->create();
+
         /** @var TenantContext $context */
         $context = app(TenantContext::class);
 
-        $context->runFor($activeTenant, function () use ($activeTenant): void {
+        $context->runFor($activeTenant, function () use ($activeTenant, $patient): void {
             $specialty = Specialty::factory()->forTenant($activeTenant)->create();
             $doctor = Doctor::factory()->forTenant($activeTenant)->create();
             $doctor->syncSpecialties([$specialty->id]);
-            $patient = Patient::factory()->forTenant($activeTenant)->create();
             Appointment::factory()->forTenant($activeTenant)->create([
                 'patient_id' => $patient->id,
                 'doctor_id' => $doctor->id,
@@ -212,14 +242,14 @@ class CentralTenantsTest extends TestCase
             ->assertJsonPath('totals.appointments', 1);
     }
 
-    public function test_clinic_roles_cannot_access_central_endpoints(): void
+    public function test_clinic_and_patient_roles_cannot_access_central_endpoints(): void
     {
         $tenant = Tenant::factory()->create();
 
         $users = [
             User::factory()->admin()->forTenant($tenant)->create(),
             User::factory()->doctor()->forTenant($tenant)->create(),
-            User::factory()->patient()->forTenant($tenant)->create(),
+            User::factory()->patient()->create(),
         ];
 
         foreach ($users as $user) {

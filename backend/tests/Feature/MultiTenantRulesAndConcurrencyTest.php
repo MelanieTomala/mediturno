@@ -6,6 +6,7 @@ use App\Enums\AppointmentStatus;
 use App\Models\Appointment;
 use App\Models\Doctor;
 use App\Models\Patient;
+use App\Models\Schedule;
 use App\Models\Specialty;
 use App\Models\Tenant;
 use App\Modules\Tenancy\Services\TenantContext;
@@ -23,108 +24,177 @@ class MultiTenantRulesAndConcurrencyTest extends TestCase
 
     private const TZ = 'America/Guayaquil';
 
-    public function test_cancellation_window_rule_is_enforced_independently_per_tenant(): void
+    public function test_single_global_patient_books_across_two_clinics_and_sees_consolidated_appointments_and_notifications(): void
     {
+        // Dec 7, 2026 is a Monday.
         $now = CarbonImmutable::parse('2026-12-07 07:00:00', self::TZ);
         $this->travelTo($now);
 
-        // Starts 3 hours from now: inside Clinic A's 4h window (rejected), outside Clinic B's 2h window (allowed).
-        $startsAt = $now->addHours(3);
-        $endsAt = $startsAt->addMinutes(30);
-
         $clinicA = Tenant::factory()->create([
-            'slug' => 'clinic-4h',
+            'name' => 'Clínica Norte',
+            'slug' => 'clinic-norte',
             'settings' => ['cancellation_min_hours' => 4],
         ]);
         $clinicB = Tenant::factory()->create([
-            'slug' => 'clinic-2h',
+            'name' => 'Clínica Sur',
+            'slug' => 'clinic-sur',
             'settings' => ['cancellation_min_hours' => 2],
         ]);
+
+        $patient = Patient::factory()->create();
+        $token = $patient->user->createToken('api')->plainTextToken;
 
         /** @var TenantContext $context */
         $context = app(TenantContext::class);
 
-        [$patientA, $appointmentA] = $context->runFor($clinicA, function () use ($clinicA, $startsAt, $endsAt): array {
-            $specialty = Specialty::factory()->forTenant($clinicA)->create();
+        [$doctorA, $specialtyA] = $context->runFor($clinicA, function () use ($clinicA): array {
+            $specialty = Specialty::factory()->forTenant($clinicA)->create(['name' => 'Cardiología']);
             $doctor = Doctor::factory()->forTenant($clinicA)->create();
             $doctor->syncSpecialties([$specialty->id]);
-            $patient = Patient::factory()->forTenant($clinicA)->create();
-            $appointment = Appointment::create([
+            Schedule::create([
                 'tenant_id' => $clinicA->id,
-                'patient_id' => $patient->id,
                 'doctor_id' => $doctor->id,
-                'specialty_id' => $specialty->id,
-                'starts_at' => $startsAt,
-                'ends_at' => $endsAt,
-                'status' => AppointmentStatus::Confirmed,
+                'weekday' => 1,
+                'start_time' => '08:00:00',
+                'end_time' => '12:00:00',
+                'slot_minutes' => 30,
             ]);
 
-            return [$patient, $appointment];
+            return [$doctor, $specialty];
         });
 
-        [$patientB, $appointmentB] = $context->runFor($clinicB, function () use ($clinicB, $startsAt, $endsAt): array {
-            $specialty = Specialty::factory()->forTenant($clinicB)->create();
+        [$doctorB, $specialtyB] = $context->runFor($clinicB, function () use ($clinicB): array {
+            $specialty = Specialty::factory()->forTenant($clinicB)->create(['name' => 'Dermatología']);
             $doctor = Doctor::factory()->forTenant($clinicB)->create();
             $doctor->syncSpecialties([$specialty->id]);
-            $patient = Patient::factory()->forTenant($clinicB)->create();
-            $appointment = Appointment::create([
+            Schedule::create([
                 'tenant_id' => $clinicB->id,
-                'patient_id' => $patient->id,
                 'doctor_id' => $doctor->id,
-                'specialty_id' => $specialty->id,
-                'starts_at' => $startsAt,
-                'ends_at' => $endsAt,
-                'status' => AppointmentStatus::Confirmed,
+                'weekday' => 1,
+                'start_time' => '08:00:00',
+                'end_time' => '12:00:00',
+                'slot_minutes' => 30,
             ]);
 
-            return [$patient, $appointment];
+            return [$doctor, $specialty];
         });
 
-        $this->withHeader('X-Tenant-Slug', $clinicA->slug)
-            ->withToken($patientA->user->createToken('api')->plainTextToken)
-            ->patchJson("/api/v1/appointments/{$appointmentA->id}/cancel", [
+        // Book at 10:00 in Clinic A (no X-Tenant-Slug header!)
+        $slotA = $now->setTime(10, 0);
+        $apptAId = $this->withToken($token)
+            ->postJson('/api/v1/appointments', [
+                'doctor_id' => $doctorA->id,
+                'specialty_id' => $specialtyA->id,
+                'starts_at' => $slotA->toIso8601String(),
+                'reason' => 'Control cardiológico',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('tenant.slug', 'clinic-norte')
+            ->json('id');
+
+        // Cross-clinic overlap at exact same 10:00 slot in Clinic B -> 409 PATIENT_OVERLAP
+        $this->withToken($token)
+            ->postJson('/api/v1/appointments', [
+                'doctor_id' => $doctorB->id,
+                'specialty_id' => $specialtyB->id,
+                'starts_at' => $slotA->toIso8601String(),
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'PATIENT_OVERLAP');
+
+        // Book at 10:30 in Clinic B (no overlap, no X-Tenant-Slug header!)
+        $slotB = $now->setTime(10, 30);
+        $apptBId = $this->withToken($token)
+            ->postJson('/api/v1/appointments', [
+                'doctor_id' => $doctorB->id,
+                'specialty_id' => $specialtyB->id,
+                'starts_at' => $slotB->toIso8601String(),
+                'reason' => 'Control dermatológico',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('tenant.slug', 'clinic-sur')
+            ->json('id');
+
+        // Consolidated GET /appointments returns both clinics with tenant metadata
+        $listResponse = $this->withToken($token)
+            ->getJson('/api/v1/appointments')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2);
+
+        $slugs = collect($listResponse->json('data'))->pluck('tenant.slug')->sort()->values()->all();
+        $this->assertSame(['clinic-norte', 'clinic-sur'], $slugs);
+
+        // Consolidated GET /notifications returns notifications from both bookings
+        $this->withToken($token)
+            ->getJson('/api/v1/notifications')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('meta.unread_count', 2);
+
+        // 3h before start: Clinic A (4h window) rejects cancellation; Clinic B (2h window) allows it!
+        $this->withToken($token)
+            ->patchJson("/api/v1/appointments/{$apptAId}/cancel", [
                 'cancellation_reason' => 'Change of plans',
             ])
             ->assertStatus(422)
             ->assertJsonPath('code', 'CANCELLATION_WINDOW_CLOSED');
 
-        auth()->forgetGuards();
-
-        $this->withHeader('X-Tenant-Slug', $clinicB->slug)
-            ->withToken($patientB->user->createToken('api')->plainTextToken)
-            ->patchJson("/api/v1/appointments/{$appointmentB->id}/cancel", [
+        $this->withToken($token)
+            ->patchJson("/api/v1/appointments/{$apptBId}/cancel", [
                 'cancellation_reason' => 'Change of plans',
             ])
             ->assertOk()
             ->assertJsonPath('status', AppointmentStatus::Cancelled->value);
     }
 
-    public function test_same_email_and_document_can_register_across_tenants_but_not_within_same_tenant(): void
+    public function test_booking_with_suspended_clinic_doctor_returns_403_tenant_suspended(): void
     {
-        $clinicA = Tenant::factory()->create(['slug' => 'clinic-a']);
-        $clinicB = Tenant::factory()->create(['slug' => 'clinic-b']);
+        $now = CarbonImmutable::parse('2026-12-07 07:00:00', self::TZ);
+        $this->travelTo($now);
 
+        $suspended = Tenant::factory()->suspended()->create(['slug' => 'clinic-suspended']);
+        $patient = Patient::factory()->create();
+
+        /** @var TenantContext $context */
+        $context = app(TenantContext::class);
+
+        [$doctor, $specialty] = $context->runFor($suspended, function () use ($suspended): array {
+            $specialty = Specialty::factory()->forTenant($suspended)->create();
+            $doctor = Doctor::factory()->forTenant($suspended)->create();
+            $doctor->syncSpecialties([$specialty->id]);
+
+            return [$doctor, $specialty];
+        });
+
+        $token = $patient->user->createToken('api')->plainTextToken;
+
+        $this->withToken($token)
+            ->postJson('/api/v1/appointments', [
+                'doctor_id' => $doctor->id,
+                'specialty_id' => $specialty->id,
+                'starts_at' => $now->setTime(10, 0)->toIso8601String(),
+            ])
+            ->assertStatus(403)
+            ->assertJsonPath('code', 'TENANT_SUSPENDED');
+    }
+
+    public function test_global_unique_email_and_document_number_are_enforced_across_marketplace(): void
+    {
         $payload = [
-            'name' => 'Shared Patient',
-            'email' => 'shared@example.com',
+            'name' => 'Global Patient',
+            'email' => 'global@example.com',
             'password' => 'password123',
             'password_confirmation' => 'password123',
             'document_number' => '0999888777',
             'phone' => '0991112222',
         ];
 
-        $this->withHeader('X-Tenant-Slug', $clinicA->slug)
-            ->postJson('/api/v1/auth/register', $payload)
-            ->assertStatus(201);
+        $this->postJson('/api/v1/auth/register', $payload)
+            ->assertStatus(201)
+            ->assertJsonPath('user.tenant', null);
 
-        // Same email + document_number succeeds independently in Clinic B.
-        $this->withHeader('X-Tenant-Slug', $clinicB->slug)
-            ->postJson('/api/v1/auth/register', $payload)
-            ->assertStatus(201);
-
-        // Duplicate registration inside Clinic A fails validation.
-        $this->withHeader('X-Tenant-Slug', $clinicA->slug)
-            ->postJson('/api/v1/auth/register', $payload)
+        // Duplicate email or document_number fails globally with 422.
+        $this->postJson('/api/v1/auth/register', $payload)
             ->assertStatus(422)
             ->assertJsonValidationErrors(['email', 'document_number']);
     }
@@ -137,14 +207,16 @@ class MultiTenantRulesAndConcurrencyTest extends TestCase
         $startsAt = CarbonImmutable::parse('2026-12-09 09:00:00', self::TZ);
         $endsAt = $startsAt->addMinutes(30);
 
+        $patient1 = Patient::factory()->create();
+        $patient2 = Patient::factory()->create();
+        $patient3 = Patient::factory()->create();
+
         /** @var TenantContext $context */
         $context = app(TenantContext::class);
 
-        [$doctorA, $specialtyA, $patientA2] = $context->runFor($clinicA, function () use ($clinicA, $startsAt, $endsAt): array {
+        [$doctorA, $specialtyA] = $context->runFor($clinicA, function () use ($clinicA, $patient1, $startsAt, $endsAt): array {
             $specialty = Specialty::factory()->forTenant($clinicA)->create();
             $doctor = Doctor::factory()->forTenant($clinicA)->create();
-            $patient1 = Patient::factory()->forTenant($clinicA)->create();
-            $patient2 = Patient::factory()->forTenant($clinicA)->create();
 
             Appointment::create([
                 'tenant_id' => $clinicA->id,
@@ -156,18 +228,17 @@ class MultiTenantRulesAndConcurrencyTest extends TestCase
                 'status' => AppointmentStatus::Confirmed,
             ]);
 
-            return [$doctor, $specialty, $patient2];
+            return [$doctor, $specialty];
         });
 
-        // Clinic B can independently book the exact same timestamp.
-        $appointmentB = $context->runFor($clinicB, function () use ($clinicB, $startsAt, $endsAt): Appointment {
+        // Clinic B can independently book the exact same timestamp for a different patient & doctor.
+        $appointmentB = $context->runFor($clinicB, function () use ($clinicB, $patient3, $startsAt, $endsAt): Appointment {
             $specialty = Specialty::factory()->forTenant($clinicB)->create();
             $doctor = Doctor::factory()->forTenant($clinicB)->create();
-            $patient = Patient::factory()->forTenant($clinicB)->create();
 
             return Appointment::create([
                 'tenant_id' => $clinicB->id,
-                'patient_id' => $patient->id,
+                'patient_id' => $patient3->id,
                 'doctor_id' => $doctor->id,
                 'specialty_id' => $specialty->id,
                 'starts_at' => $startsAt,
@@ -182,10 +253,10 @@ class MultiTenantRulesAndConcurrencyTest extends TestCase
         $violated = false;
 
         try {
-            DB::transaction(function () use ($clinicA, $patientA2, $doctorA, $specialtyA, $startsAt, $endsAt): void {
+            DB::transaction(function () use ($clinicA, $patient2, $doctorA, $specialtyA, $startsAt, $endsAt): void {
                 DB::table('appointments')->insert([
                     'tenant_id' => $clinicA->id,
-                    'patient_id' => $patientA2->id,
+                    'patient_id' => $patient2->id,
                     'doctor_id' => $doctorA->id,
                     'specialty_id' => $specialtyA->id,
                     'starts_at' => $startsAt->toIso8601String(),

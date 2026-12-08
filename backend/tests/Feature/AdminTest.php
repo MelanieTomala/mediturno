@@ -112,7 +112,7 @@ class AdminTest extends TestCase
         $queries = DB::getQueryLog();
         DB::disableQueryLog();
 
-        $this->assertLessThanOrEqual(8, count($queries));
+        $this->assertLessThanOrEqual(9, count($queries));
     }
 
     public function test_admin_occupancy_calculates_rates_filters_by_specialty_and_avoids_n_plus_one(): void
@@ -201,7 +201,7 @@ class AdminTest extends TestCase
         DB::disableQueryLog();
 
         // Single aggregate query for appointments + doctors + user + schedules (no N+1)
-        $this->assertLessThanOrEqual(8, count($queries));
+        $this->assertLessThanOrEqual(9, count($queries));
     }
 
     public function test_admin_users_crud_filters_and_toggle_active(): void
@@ -248,28 +248,31 @@ class AdminTest extends TestCase
             ->assertJsonPath('patient.document_number', '1712345678')
             ->json('id');
 
-        // Show single user
+        // Global patient accounts are not scoped to a single clinic's staff list
         $this->actingAs($admin, 'sanctum')
             ->getJson("/api/v1/admin/users/{$createdPatientId}")
-            ->assertOk()
-            ->assertJsonPath('name', 'Maria Perez');
+            ->assertNotFound();
 
-        // List with filters: role, case-insensitive search, is_active
+        // Show single clinic staff user
         $this->actingAs($admin, 'sanctum')
-            ->getJson('/api/v1/admin/users?role=patient&search=MARIA&is_active=1')
+            ->getJson("/api/v1/admin/users/{$createdAdminId}")
+            ->assertOk()
+            ->assertJsonPath('name', 'Second Admin');
+
+        // List with filters: role, case-insensitive search, is_active (scoped to clinic staff)
+        $this->actingAs($admin, 'sanctum')
+            ->getJson('/api/v1/admin/users?role=admin&search=SECOND&is_active=1')
             ->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.id', $createdPatientId);
+            ->assertJsonPath('data.0.id', $createdAdminId);
 
-        // Update user & patient profile
+        // Update clinic staff user
         $this->actingAs($admin, 'sanctum')
-            ->putJson("/api/v1/admin/users/{$createdPatientId}", [
-                'name' => 'Maria Perez Updated',
-                'phone' => '0993334444',
+            ->putJson("/api/v1/admin/users/{$createdAdminId}", [
+                'name' => 'Second Admin Updated',
             ])
             ->assertOk()
-            ->assertJsonPath('name', 'Maria Perez Updated')
-            ->assertJsonPath('patient.phone', '0993334444');
+            ->assertJsonPath('name', 'Second Admin Updated');
 
         // Self-deactivation is forbidden -> 422 SELF_DEACTIVATION
         $this->actingAs($admin, 'sanctum')

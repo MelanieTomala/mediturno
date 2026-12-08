@@ -10,6 +10,7 @@ use App\Models\Patient;
 use App\Models\Schedule;
 use App\Models\Specialty;
 use App\Models\Tenant;
+use App\Models\User;
 use App\Modules\Tenancy\Services\TenantContext;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -27,16 +28,43 @@ class DatabaseSeederTest extends TestCase
 
         $this->assertSame(2, Tenant::count());
 
+        // Global super_admin & global patients (tenant_id IS NULL)
         $this->assertDatabaseHas('users', [
             'email' => 'superadmin@mediturno.test',
             'role' => Role::SuperAdmin->value,
             'tenant_id' => null,
         ]);
 
+        $this->assertDatabaseHas('users', [
+            'email' => 'patient@mediturno.test',
+            'role' => Role::Patient->value,
+            'tenant_id' => null,
+        ]);
+
+        $this->assertSame(51, Patient::count());
+        $this->assertSame(0, Patient::whereNotNull('tenant_id')->count());
+
         /** @var Tenant $norte */
         $norte = Tenant::where('slug', 'clinica-norte')->firstOrFail();
         /** @var Tenant $sur */
         $sur = Tenant::where('slug', 'clinica-sur')->firstOrFail();
+
+        /** @var User $demoPatientUser */
+        $demoPatientUser = User::withoutTenantScope()
+            ->where('email', 'patient@mediturno.test')
+            ->with('patient')
+            ->firstOrFail();
+
+        // Demo patient has consolidated appointments across BOTH clinica-norte and clinica-sur.
+        $demoPatientTenants = Appointment::withoutTenantScope()
+            ->where('patient_id', $demoPatientUser->patient->id)
+            ->pluck('tenant_id')
+            ->unique()
+            ->values()
+            ->all();
+
+        $this->assertContains($norte->id, $demoPatientTenants);
+        $this->assertContains($sur->id, $demoPatientTenants);
 
         /** @var TenantContext $tenantContext */
         $tenantContext = app(TenantContext::class);
@@ -52,15 +80,9 @@ class DatabaseSeederTest extends TestCase
                 'email' => 'doctor@mediturno.test',
                 'role' => Role::Doctor->value,
             ]);
-            $this->assertDatabaseHas('users', [
-                'tenant_id' => $norte->id,
-                'email' => 'patient@mediturno.test',
-                'role' => Role::Patient->value,
-            ]);
 
             $this->assertSame(10, Specialty::count());
             $this->assertSame(20, Doctor::count());
-            $this->assertSame(50, Patient::count());
             $this->assertSame(100, Schedule::count());
             $this->assertSame(200, Appointment::count());
 
@@ -79,9 +101,14 @@ class DatabaseSeederTest extends TestCase
                 'email' => 'admin@clinicasur.test',
                 'role' => Role::Admin->value,
             ]);
+            $this->assertDatabaseHas('users', [
+                'tenant_id' => $sur->id,
+                'email' => 'doctor@clinicasur.test',
+                'role' => Role::Doctor->value,
+            ]);
+
             $this->assertSame(5, Specialty::count());
             $this->assertSame(5, Doctor::count());
-            $this->assertSame(10, Patient::count());
             $this->assertSame(30, Appointment::count());
             $this->assertSame(0, Doctor::doesntHave('specialties')->count());
         });

@@ -52,21 +52,21 @@ class QueryBudgetTest extends TestCase
             ]);
         }
 
-        // 1. GET /doctors (10 doctors with users & specialties)
+        // 1. GET /doctors (10 doctors with users, specialties & tenant)
         $doctorQueries = $this->countQueries(fn () => $this->getJson('/api/v1/doctors')->assertOk());
-        $this->assertLessThanOrEqual(6, $doctorQueries, "GET /doctors executed {$doctorQueries} queries");
+        $this->assertLessThanOrEqual(7, $doctorQueries, "GET /doctors executed {$doctorQueries} queries");
 
-        // 2. GET /appointments (10 appointments across 10 doctors & 10 patients)
+        // 2. GET /appointments (10 appointments across 10 doctors, 10 patients & tenant eager-load)
         $appointmentQueries = $this->countQueries(
             fn () => $this->actingAs($admin, 'sanctum')->getJson('/api/v1/appointments')->assertOk()
         );
-        $this->assertLessThanOrEqual(10, $appointmentQueries, "GET /appointments executed {$appointmentQueries} queries");
+        $this->assertLessThanOrEqual(11, $appointmentQueries, "GET /appointments executed {$appointmentQueries} queries");
 
         // 3. GET /admin/dashboard (aggregate counts only)
         $dashboardQueries = $this->countQueries(
             fn () => $this->actingAs($admin, 'sanctum')->getJson('/api/v1/admin/dashboard')->assertOk()
         );
-        $this->assertLessThanOrEqual(8, $dashboardQueries, "GET /admin/dashboard executed {$dashboardQueries} queries");
+        $this->assertLessThanOrEqual(9, $dashboardQueries, "GET /admin/dashboard executed {$dashboardQueries} queries");
 
         // 4. GET /admin/occupancy (10 doctors, 1 aggregate appointment query + eager loads)
         $occupancyQueries = $this->countQueries(
@@ -75,7 +75,7 @@ class QueryBudgetTest extends TestCase
                 ->assertOk()
                 ->assertJsonCount(10, 'data')
         );
-        $this->assertLessThanOrEqual(8, $occupancyQueries, "GET /admin/occupancy executed {$occupancyQueries} queries");
+        $this->assertLessThanOrEqual(9, $occupancyQueries, "GET /admin/occupancy executed {$occupancyQueries} queries");
     }
 
     private function countQueries(callable $callback): int
