@@ -16,6 +16,7 @@ Las tareas detalladas están separadas por capa:
 | 5 | MB4 CRUD `/central/tenants` | MF2 Auth central · MF3 Panel `super_admin` | Alta, configuración y suspensión de clínicas |
 | 6 | MB5 Servicios + `TenantSettingsResolver` + seeders | — | Reglas propias por clínica y 2 clínicas demo |
 | 7 | MB6 Suite PHPUnit aislamiento/concurrencia · MB7 Cierre | MF4 Vitest multi-tenant · MF5 Cierre | Cero fugas cross-tenant verificadas |
+| 8 | MB8 Marketplace Unificado (login único, paciente global) | MF6 Login único, catálogo unificado y branding automático | Experiencia unificada al paciente + aislamiento estricto |
 
 ```mermaid
 flowchart LR

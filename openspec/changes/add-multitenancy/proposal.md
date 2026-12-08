@@ -2,23 +2,23 @@
 
 ## Why
 
-El MVP actual de MediTurno opera como una instancia única (single-tenant): todas las especialidades, médicos, pacientes, citas, métricas y configuraciones pertenecen a una sola clínica. Para escalar el producto a múltiples clínicas o consultorios independientes sin desplegar una instancia ni una base de datos separada por cada cliente, se requiere evolucionar el sistema hacia una arquitectura **multi-tenant** con aislamiento estricto de datos, configuración por clínica y administración centralizada.
+El MVP inicial de MediTurno operaba como una instancia única (single-tenant). Para escalar el producto a múltiples clínicas o centros médicos sin fragmentar la experiencia del paciente en portales y cuentas separadas, se adopta un modelo de **Marketplace Multi-Tenant Unificado**: una sola plataforma, un único login y catálogo unificado hacia el paciente, con aislamiento estricto de datos, agendas, métricas y configuración hacia adentro para cada clínica.
 
 ## What Changes
 
-- **ADDED** capacidad `tenancy`: entidad `Tenant` (clínica/organización), resolución por subdominio o header `X-Tenant-Slug`, contexto de tenant por request (`TenantContext`), aislamiento automático vía Eloquent Global Scope (`BelongsToTenant`) + PostgreSQL Row-Level Security (RLS) y reglas de negocio configurables por clínica (`settings` JSONB).
-- **ADDED** capacidad `central-admin`: rol `super_admin` (sin `tenant_id`) y endpoints `/api/v1/central/tenants` para aprovisionar clínicas (transacción `tenant` + primer `admin`), actualizar configuración, suspender/reactivar y consultar métricas globales de plataforma.
-- **MODIFIED** capacidad `auth`: unicidad de email por tenant (`(tenant_id, lower(email))`), validación cruzada de token (`EnsureTenantMatch` → `403 TENANT_MISMATCH`) y soporte de login central para `super_admin`.
-- **MODIFIED** capacidades `specialties`, `doctors`, `schedules`, `appointments`, `admin-dashboard` y `notifications`: todas las tablas, índices únicos (incluido el índice único parcial de reservas confirmadas), consultas agregadas, seeders y reglas (`cancellation_min_hours`, `booking_max_days_ahead`, `allow_patient_overlap`, `timezone`) pasan a estar acotadas por `tenant_id`.
-- **MODIFIED** frontend React: resolución de clínica activa (subdominio o selector en desarrollo), inyección del header `X-Tenant-Slug` en Axios, branding dinámico (`GET /api/v1/tenant`), aislamiento de tokens/caché por tenant y panel de `super_admin` (`/central/tenants`).
+- **ADDED** capacidad `tenancy`: entidad `Tenant` (clínica), aislamiento en doble capa (`BelongsToTenant` fail-closed + PostgreSQL RLS) para los recursos de clínica (`doctors`, `specialties`, `schedules`, `blocked_slots`, `appointments`), resolución automática del tenant a partir del usuario autenticado (`admin`/`doctor`) o deducida del recurso elegido (`doctor`/`appointment`) para pacientes, y catálogo público `GET /api/v1/tenants` con filtro opcional por clínica.
+- **ADDED** capacidad `central-admin`: rol `super_admin` (global, `tenant_id IS NULL`) y endpoints `/api/v1/central/*` para aprovisionar clínicas (transacción `tenant` + primer `admin`), actualizar reglas/branding, suspender/reactivar y consultar métricas agregadas de plataforma.
+- **MODIFIED** capacidad `auth`: **login único** (`POST /api/v1/auth/login`) para los 4 roles (`patient`, `doctor`, `admin`, `super_admin`) con `email` único global; pacientes globales (`users.tenant_id IS NULL`, `patients.tenant_id IS NULL`); detección automática del tenant del `admin`/`doctor` desde su cuenta (con rechazo `403 TENANT_SUSPENDED` si su clínica está suspendida y `403 TENANT_MISMATCH` si intenta operar con header de otra clínica).
+- **MODIFIED** capacidades `specialties`, `doctors`, `schedules`, `appointments`, `admin-dashboard` y `notifications`: catálogo público unificado mostrando solo clínicas activas (con filtro opcional por clínica), deducción automática de `tenant_id` al consultar disponibilidad/reservar/cancelar/reprogramar, historial y notificaciones consolidados para el paciente, y aislamiento estricto por clínica para `doctor` y `admin`.
+- **MODIFIED** frontend React: login único con redirección automática por rol (`patient` → `/patient`, `doctor` → `/doctor`, `admin` → `/admin`, `super_admin` → `/central`), un solo token de sesión, catálogo marketplace con badge/filtro opcional de clínica, historial consolidado para pacientes, branding automático de clínica para `admin`/`doctor` y panel de `super_admin` (`/central`).
 
 ## Impact
 
 - **Specs nuevas:** `tenancy`, `central-admin`.
-- **Specs modificadas:** `auth`, `appointments` (y propagación de `tenant_id` a `specialties`, `doctors`, `schedules`, `admin-dashboard`, `notifications`).
-- **Base de datos:** nueva tabla `tenants`, migración aditiva de `tenant_id` en 9 tablas existentes, reconstrucción de índices únicos compuestos, políticas RLS en PostgreSQL y migración de datos existentes a un tenant por defecto.
-- **Backend:** nuevo módulo `app/Modules/Tenancy`, middlewares `ResolveTenant` y `EnsureTenantMatch`, trait `BelongsToTenant`, `TenantSettingsResolver` y suite PHPUnit dedicada de aislamiento multi-tenant.
-- **Frontend:** `TenantProvider`, interceptor `X-Tenant-Slug`, branding dinámico y vistas de administración central.
+- **Specs modificadas:** `auth`, `appointments`.
+- **Base de datos:** tabla `tenants`, `tenant_id` en tablas de negocio (`doctors`, `specialties`, `doctor_specialty`, `schedules`, `blocked_slots`, `appointments`), `users.tenant_id` nullable para `super_admin` y `patient` (obligatorio para `admin` y `doctor`), `patients` y `notifications` globales/consolidables, índices únicos compuestos y políticas RLS en PostgreSQL.
+- **Backend:** módulo `app/Modules/Tenancy`, middlewares `ResolveOptionalTenant` y `ResolveAuthenticatedTenant`, trait `BelongsToTenant`, `TenantSettingsResolver` y suite PHPUnit de aislamiento y flujo marketplace.
+- **Frontend:** login unificado, catálogo marketplace con filtro opcional de clínica, historial consolidado y panel central `/central`.
 
 ## Execution Order
 

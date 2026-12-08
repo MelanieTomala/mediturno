@@ -33,3 +33,9 @@
 - [x] MF5.1 Pruebas E2E manuales contra la API real con 2 clínicas sembradas (`clinica-norte` y `clinica-sur`) + `super_admin`
 - [x] MF5.2 Verificar `npm run lint`, `npm test` y `npm run build` sin warnings
 - [x] MF5.3 Actualizar `frontend/README.md` con configuración multi-tenant (`VITE_DEFAULT_TENANT`, subdominios locales y acceso `/central/login`)
+
+## MF6. Evolución a Marketplace Multi-Tenant Unificado (Login Único)
+- [x] MF6.1 Unificar login (`/login`) y `TOKEN_KEY` único (`mediturno.token`) para los 4 roles con redirección automática (`patient` → `/patient`, `doctor` → `/doctor`, `admin` → `/admin`, `super_admin` → `/central`)
+- [x] MF6.2 Eliminar `X-Tenant-Slug` obligatorio y `TenantSwitcher` manual; mostrar catálogo unificado con badge de clínica y filtro opcional vía `GET /api/v1/tenants`
+- [x] MF6.3 Mostrar nombre de clínica en historial consolidado de citas del paciente y aplicar branding automático desde `user.tenant` para `admin` y `doctor`
+- [x] MF6.4 Actualizar tests Vitest + MSW, verificar `npm test`, `npm run lint`, `npm run format:check` y `npm run build` en verde

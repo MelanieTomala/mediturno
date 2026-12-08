@@ -53,3 +53,11 @@
 ## MB7. Cierre backend
 - [x] MB7.1 Correr `php artisan test` y `./vendor/bin/pint --test` en verde sin warnings
 - [x] MB7.2 Actualizar `backend/README.md` y `docker-compose.yml` con variables multi-tenant y cuentas demo (`super_admin` + 2 clínicas)
+
+## MB8. Evolución a Marketplace Multi-Tenant Unificado (Login Único)
+- [x] MB8.1 Migración de esquema: `users` CHECK (`super_admin`/`patient` sin tenant, `admin`/`doctor` con tenant), `email` y `document_number` únicos globales, `patients.tenant_id` y `notifications.tenant_id` nullable
+- [x] MB8.2 Login único (`POST /api/v1/auth/login`) para los 4 roles con detección automática de clínica (`403 TENANT_SUSPENDED` si la clínica está suspendida) y registro global de pacientes (`POST /api/v1/auth/register`)
+- [x] MB8.3 Middlewares `ResolveOptionalTenant` (catálogo público unificado + filtro opcional por clínica + `GET /api/v1/tenants`) y `ResolveAuthenticatedTenant` (auto-resolución desde `user.tenant_id` para `admin`/`doctor`, contexto global para `patient`/`super_admin`)
+- [x] MB8.4 Deducción automática de `tenant_id` desde `doctor`/`appointment` en `AvailabilityService`, `AppointmentService` (incluyendo solapamiento global del paciente) e historial/notificaciones consolidados del paciente
+- [x] MB8.5 Actualizar `DatabaseSeeder` con pacientes globales con citas en `clinica-norte` y `clinica-sur`
+- [x] MB8.6 Actualizar suite PHPUnit + nuevos tests de Marketplace Unificado y verificar `php artisan test` + Pint en verde

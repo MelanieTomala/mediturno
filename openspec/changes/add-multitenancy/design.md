@@ -1,126 +1,74 @@
-# Design: add-multitenancy
+# Design: add-multitenancy (Marketplace Multi-Tenant Unificado)
 
 ## Context
 
-MediTurno ya cuenta con un monolito modular en Laravel 13 + PostgreSQL 16 + SPA React 18 completamente probado (81 tests PHPUnit + 24 tests Vitest). El objetivo es introducir multi-tenancy **sin reescribir el dominio ni romper la simplicidad operativa** (un solo despliegue, una sola base de datos, un solo pipeline de migraciones), garantizando **cero fugas de datos entre clínicas** (aislamiento estricto).
+MediTurno opera sobre Laravel 13 + PostgreSQL 16 + React 18. En lugar de un SaaS en silos (donde cada clínica exige su propia URL y el paciente debe crear una cuenta distinta por clínica), se implementa un **Marketplace Multi-Tenant Unificado**:
+
+- **Hacia afuera (paciente):** una sola plataforma, un único login, catálogo unificado de todas las clínicas activas, reserva transparente (sin elegir tenant manualmente) e historial/notificaciones consolidados.
+- **Hacia adentro (clínicas y plataforma):** aislamiento estricto de datos, agendas, citas, ocupación y usuarios entre clínicas, con suspensión inmediata que oculta toda la oferta de la clínica suspendida sin afectar a los pacientes ni al resto de clínicas.
 
 ## Goals / Non-Goals
 
 **Goals**
-- Soportar múltiples clínicas independientes (`tenants`) sobre la misma instancia de aplicación y base de datos PostgreSQL.
-- Garantizar aislamiento de datos en **doble capa** (aplicación con Eloquent Global Scope fail-closed + base de datos con índices compuestos y PostgreSQL RLS).
-- Permitir reglas de negocio y branding propios por clínica (zona horaria, ventana de cancelación, días máximos de reserva, solapamiento de paciente, nombre/colores).
-- Preservar la protección transaccional ante concurrencia (`lockForUpdate` + índice único parcial) acotada por tenant.
-- Verificar el aislamiento con tests automatizados PHPUnit de fuga cruzada (cross-tenant).
+- Login único (`POST /api/v1/auth/login`) e identidad global para `patient`, `doctor`, `admin` y `super_admin`.
+- Aislamiento estricto en doble capa (Eloquent Global Scope fail-closed + PostgreSQL RLS) para recursos pertenecientes a cada clínica.
+- Deducción automática de `tenant_id` desde el `doctor` o la `appointment` cuando el paciente consulta disponibilidad, reserva, cancela o reprograma.
+- Reglas de negocio y branding propios por clínica (`timezone`, `cancellation_min_hours`, `booking_max_days_ahead`, `allow_patient_overlap`, `branding`).
+- Cobertura PHPUnit y Vitest completa de aislamiento cross-tenant, suspensión de clínicas y flujo marketplace.
 
 **Non-Goals**
-- Base de datos física por tenant (database-per-tenant) ni sharding geográfico.
-- Facturación, suscripciones o pasarelas de pago SaaS.
-- Dominios personalizados con aprovisionamiento automático de certificados TLS (solo subdominios `{slug}.<base-domain>` y header `X-Tenant-Slug`).
-- Usuarios compartidos que pertenezcan simultáneamente a múltiples clínicas con una sola cuenta (cada clínica mantiene su propio espacio de usuarios; un mismo email puede registrarse de forma independiente en distintas clínicas).
+- Base de datos física por tenant (database-per-tenant).
+- Pasarelas de pago o facturación SaaS.
+- Múltiples clínicas asignadas simultáneamente a un mismo `admin` o `doctor`.
 
 ## Decisions
 
 ### M1. Estrategia de almacenamiento: Shared Database + Shared Schema (`tenant_id`) + PostgreSQL RLS
-- Todas las tablas de dominio comparten esquema e incorporan la columna `tenant_id BIGINT REFERENCES tenants(id)`.
-- **Comparativa de alternativas:**
-  - *Database-per-tenant:* máximo aislamiento físico, pero multiplica pools de conexiones, tiempos de migración (`N` bases) y complejidad en Docker/CI. Descartada para el tamaño y alcance del proyecto.
-  - *Schema-per-tenant (schemas de PostgreSQL):* mantiene una sola BD, pero complica migraciones, backups selectivos y caché de planes en PostgreSQL. Descartada.
-  - *Shared schema + `tenant_id` + RLS (elegida):* una sola migración, un solo pool de conexiones, bajo overhead de latencia y defensa en profundidad activando Row-Level Security en PostgreSQL.
+- Los recursos de negocio de cada clínica (`doctors`, `specialties`, `doctor_specialty`, `schedules`, `blocked_slots`, `appointments`) llevan `tenant_id BIGINT NOT NULL REFERENCES tenants(id)` y políticas RLS en PostgreSQL.
+- `patients` es global (`tenant_id IS NULL`): un paciente tiene una sola ficha y puede reservar en cualquier clínica activa.
+- `notifications` almacena `tenant_id` nullable (estampado cuando proviene de una cita) y se consulta siempre filtrada por `user_id` para consolidar avisos del paciente entre clínicas.
 
-### M2. Resolución de Tenant por Request (`ResolveTenant`)
-- Orden de resolución:
-  1. Header `X-Tenant-Slug` (prioritario para desarrollo local, pruebas automatizadas, Postman y despliegues sin wildcard DNS).
-  2. Subdominio del `Host` (`clinica-norte.mediturno.com` → `slug = clinica-norte`), ignorando subdominios reservados (`www`, `api`, `admin`, `central`, `localhost`).
-- El middleware `ResolveTenant` resuelve el `Tenant` (cacheable por `slug`), lo guarda en un singleton `TenantContext` en el contenedor de Laravel y ejecuta `SET LOCAL app.current_tenant_id = '<id>'` dentro de las transacciones/conexiones cuando RLS está activo.
-- Errores estandarizados:
-  - Sin tenant en ruta tenant-scoped → `400` (`TENANT_REQUIRED`).
-  - Slug inexistente → `404` (`TENANT_NOT_FOUND`).
-  - Tenant suspendido (`status = suspended`) → `403` (`TENANT_SUSPENDED`).
+### M2. Identidad unificada y coherencia de roles en `users`
+- `users.email` es único global (`UNIQUE (lower(email))`) y `patients.document_number` es único global (`UNIQUE (document_number)`).
+- CHECK constraint en PostgreSQL garantiza la relación rol ↔ tenant:
+  `CHECK ((role IN ('super_admin', 'patient') AND tenant_id IS NULL) OR (role IN ('admin', 'doctor') AND tenant_id IS NOT NULL))`.
+- `POST /api/v1/auth/login` autentica a los 4 roles sin requerir header ni subdominio. Si el usuario es `admin` o `doctor` de una clínica `suspended`, el login se rechaza con `403 TENANT_SUSPENDED`.
 
-### M3. Aislamiento Fail-Closed en Eloquent (`BelongsToTenant`)
-- Todos los modelos de dominio (`Patient`, `Doctor`, `Specialty`, `Schedule`, `BlockedSlot`, `Appointment`, `Notification`) y `User` (cuando no es `super_admin`) usan el trait `BelongsToTenant`:
-  - **Global Scope (`TenantScope`):** agrega automáticamente `WHERE <table>.tenant_id = TenantContext::id()`.
-  - **Fail-closed:** si se consulta un modelo tenant-scoped sin un `TenantContext` activo (y sin llamar explícitamente a `::withoutTenantScope()`), lanza `MissingTenantContextException` para impedir consultas globales accidentales.
-  - **Auto-asignación:** en el evento `creating`, asigna `tenant_id = TenantContext::id()` si no fue provisto y rechaza cualquier intento de escribir un `tenant_id` distinto al activo.
-  - **Route Model Binding seguro:** al intentar acceder a `/appointments/{id}` de otro tenant, el Global Scope impide encontrar la fila y Laravel responde `404` sin revelar la existencia del ID.
+### M3. Resolución automática y transparente de Tenant
+- **Rutas públicas del catálogo (`GET /specialties`, `GET /doctors`, `GET /tenants`):**
+  - Middleware `ResolveOptionalTenant`: si llega `X-Tenant-Slug`, `?tenant_slug=` o subdominio opcional, filtra por ese tenant (404 si no existe, 403 si está suspendido); si no llega, el catálogo devuelve la oferta unificada de **todos los tenants con `status = 'active'`**.
+- **Rutas autenticadas (`/api/v1/*`):**
+  - Middleware `ResolveAuthenticatedTenant` (tras `auth:sanctum`):
+    - Para `admin` y `doctor`: resuelve automáticamente `$user->tenant` (cacheado como array plano en `Cache::remember`, sin serializar modelos Eloquent), verifica que esté `active` (`403 TENANT_SUSPENDED`), verifica que si se envió `X-Tenant-Slug` coincida (`403 TENANT_MISMATCH`), y fija `TenantContext` + `app.current_tenant_id` en PostgreSQL.
+    - Para `patient`: mantiene `TenantContext` libre para listados consolidados (`GET /appointments`, `GET /notifications`), y cada operación puntual (`GET /doctors/{id}/availability`, `POST /appointments`, `PATCH /appointments/{id}/cancel|reschedule`) **deduce `$tenant` del `doctor` o la `appointment`** y ejecuta la lógica dentro de `TenantContext::runFor($tenant, ...)`.
+    - Para `super_admin`: opera sin tenant sobre `/api/v1/central/*`.
 
-### M4. Coexistencia de `super_admin` y rutas centrales
-- `Role` agrega el caso `SuperAdmin = 'super_admin'`.
-- `users.tenant_id` es `NULL` **exclusivamente** cuando `role = 'super_admin'`, garantizado por CHECK constraint en PostgreSQL:
-  `CHECK ((role = 'super_admin' AND tenant_id IS NULL) OR (role <> 'super_admin' AND tenant_id IS NOT NULL))`.
-- Rutas separadas en `routes/api.php`:
-  - `/api/v1/central/*`: sin `ResolveTenant`, protegidas con `auth:sanctum` y `role:super_admin`.
-  - `/api/v1/*` (catálogo, auth de clínica, agendas, citas, admin de clínica, notificaciones): envueltas en `ResolveTenant` (y `EnsureTenantMatch` tras `auth:sanctum`).
+### M4. Aislamiento Fail-Closed (`BelongsToTenant`)
+- `Doctor`, `Specialty`, `Schedule`, `BlockedSlot` y `Appointment` mantienen `BelongsToTenant` + `TenantScope` fail-closed: cualquier consulta sin `TenantContext` activo lanza `MissingTenantContextException`, obligando a que los flujos marketplace/paciente declaren explícitamente `withoutTenantScope()` combinado con filtros de seguridad (`whereHas('tenant', active)` o `where('patient_id', $patient->id)`).
+- Cuando un `admin` o `doctor` solicita un recurso de otra clínica por ID, `TenantScope` impide encontrarlo y Laravel responde `404`.
 
-### M5. Protección contra uso cruzado de tokens (`EnsureTenantMatch`)
-- Un token Sanctum emitido para un usuario del Tenant A nunca puede utilizarse enviando `X-Tenant-Slug: tenant-b`.
-- El middleware `EnsureTenantMatch` se ejecuta después de `auth:sanctum` y verifica `$request->user()->tenant_id === $tenantContext->id()`. Si difieren, responde `403` con código `TENANT_MISMATCH`.
+### M5. Concurrencia y reglas por clínica (`TenantSettingsResolver`)
+- El índice único parcial `appointments_tenant_doctor_slot_unique ON appointments (tenant_id, doctor_id, starts_at) WHERE status = 'confirmed'` garantiza atomicidad por clínica y médico.
+- Al reservar, `AppointmentService::book()` valida que el tenant del médico esté `active` (`403 TENANT_SUSPENDED` si está suspendido), ejecuta la transacción dentro de `TenantContext::runFor($doctor->tenant, ...)` aplicando las reglas propias de esa clínica (`cancellation_min_hours`, `booking_max_days_ahead`, `allow_patient_overlap`, `timezone`), y verifica solapamiento del paciente **de forma global** (`Appointment::withoutTenantScope()`) para impedir que un paciente reserve dos citas simultáneas en clínicas distintas.
 
-### M6. Reconstrucción de restricciones únicas e integridad en PostgreSQL
-- Todas las restricciones únicas pasan a incluir `tenant_id`:
-  - `users`: `UNIQUE (tenant_id, lower(email)) WHERE tenant_id IS NOT NULL` y `UNIQUE (lower(email)) WHERE tenant_id IS NULL`.
-  - `specialties`: `UNIQUE (tenant_id, lower(name))`.
-  - `patients`: `UNIQUE (tenant_id, document_number)`.
-  - `doctors`: `UNIQUE (tenant_id, license_number)`.
-  - `appointments`: `CREATE UNIQUE INDEX appointments_tenant_doctor_slot_unique ON appointments (tenant_id, doctor_id, starts_at) WHERE status = 'confirmed';`
-- `doctor_specialty`: agrega `tenant_id` con índices compuestos para impedir asociar un médico de una clínica con una especialidad de otra.
+### M6. Frontend unificado
+- **Un solo login (`/login`)** y **un solo token (`mediturno.token`)** para todos los roles.
+- Redirección automática tras login según `user.role`: `patient` → `/patient`, `doctor` → `/doctor`, `admin` → `/admin`, `super_admin` → `/central`.
+- Catálogo público muestra badge con el nombre de la clínica en cada médico/especialidad y ofrece un filtro opcional por clínica (`GET /api/v1/tenants`).
+- En el portal de `admin` y `doctor`, el header y la zona horaria se hidratan automáticamente desde `user.tenant` (sin selector manual de clínica).
+- El `super_admin` accede directo a `/central` y `/central/tenants` desde el mismo login.
 
-### M7. Configuración y reglas de negocio por Tenant (`TenantSettingsResolver`)
-- Tabla `tenants`: `id`, `name`, `slug` (único, lowercase), `status` (`active` | `suspended`), `timezone` (default `America/Guayaquil`), `settings` (`jsonb`), `timestamps`.
-- Estructura de `settings`:
-  ```json
-  {
-    "cancellation_min_hours": 2,
-    "booking_max_days_ahead": 60,
-    "allow_patient_overlap": false,
-    "slot_minutes": [15, 20, 30, 45, 60],
-    "branding": {
-      "primary_color": "#696cff",
-      "logo_url": null
-    }
-  }
-  ```
-- `TenantSettingsResolver` lee primero del `TenantContext` activo y hace fallback a `config('mediturno.*')`, eliminando lecturas globales directas en servicios y resources.
-
-### M8. Estrategia de Frontend Multi-Tenant
-- `TenantProvider` resuelve el slug al iniciar (subdominio del navegador o `localStorage` en entorno local) y consulta `GET /api/v1/tenant` para cargar nombre, zona horaria y branding.
-- El cliente Axios (`src/api/client.js`) inyecta `X-Tenant-Slug` en cada petición tenant-scoped (y lo omite en rutas `/central/*`).
-- El token se almacena bajo clave aislada `mediturno.token.<slug>` (y `mediturno.token.central` para `super_admin`). Al cambiar de clínica se limpia `QueryClient` para evitar mostrar datos cacheados de otro tenant.
-
-## Data Model (Delta)
+## Data Model (Marketplace Multi-Tenant)
 
 ```mermaid
 erDiagram
-    tenants ||--o{ users : owns
-    tenants ||--o{ patients : owns
+    tenants ||--o{ users : "has staff (admin/doctor)"
     tenants ||--o{ doctors : owns
     tenants ||--o{ specialties : owns
     tenants ||--o{ schedules : owns
     tenants ||--o{ blocked_slots : owns
-    tenants ||--o{ appointments : owns
-    tenants ||--o{ notifications : owns
-
-    tenants {
-        bigint id PK
-        string name
-        string slug UK
-        string status
-        string timezone
-        jsonb settings
-    }
+    tenants ||--o{ appointments : hosts
+    users ||--o| patients : "global patient (tenant_id NULL)"
+    patients ||--o{ appointments : "books across clinics"
+    users ||--o{ notifications : "consolidated by user_id"
 ```
-
-## Migration & Backfill Plan
-
-1. Crear tabla `tenants` e insertar un tenant por defecto (`slug = 'default'`, `name = 'Clínica MediTurno'`).
-2. Agregar columna `tenant_id` nullable a las 9 tablas existentes.
-3. Backfill: asignar `tenant_id = default.id` a todas las filas existentes (excepto `super_admin`).
-4. Aplicar `NOT NULL` (excepto `users.tenant_id` regulado por CHECK), crear llaves foráneas, índices compuestos y reemplazar los índices únicos globales por índices por tenant.
-5. Activar políticas RLS en PostgreSQL (con rol de aplicación no-superuser en producción y bypass controlado para migraciones/central).
-
-## Risks / Trade-offs
-
-- **Riesgo de fuga por consultas raw (`DB::table`):** el Global Scope de Eloquent no cubre `DB::table(...)`. Mitigación: prohibir `DB::table` en código de aplicación, usar RLS en PostgreSQL como segunda línea de defensa y cubrir con tests de aislamiento cross-tenant.
-- **Estado de `TenantContext` en procesos persistentes (Octane / pruebas PHPUnit):** un singleton puede conservar el tenant anterior entre requests en tests. Mitigación: limpiar `TenantContext` en middleware `terminate()` y al inicio de cada request.
-- **Complejidad de desarrollo local sin wildcard DNS:** en `localhost` no siempre hay subdominios configurados. Mitigación: soportar `X-Tenant-Slug` como mecanismo oficial junto al subdominio y proveer un selector de clínica en la UI local.

@@ -1,30 +1,19 @@
 ## MODIFIED Requirements
 
-### Requirement: Registro de pacientes
-El sistema SHALL permitir el registro público de usuarios con rol `patient` **dentro del tenant activo**, validando unicidad de `email` y `document_number` acotada a `(tenant_id, lower(email))` y `(tenant_id, document_number)`.
+### Requirement: Login único e identidad unificada
+El sistema SHALL proveer un único endpoint `POST /api/v1/auth/login` para todos los roles (`patient`, `doctor`, `admin`, `super_admin`) sin requerir identificador de clínica, con `email` único global.
 
-#### Scenario: Mismo email registrado en dos clínicas distintas
-- **WHEN** un visitante se registra con `ana@example.com` en `clinica-norte` y posteriormente con el mismo email en `clinica-sur`
-- **THEN** ambos registros se crean de forma independiente con su propio `tenant_id` y responden `201`
+#### Scenario: Login unificado para cualquier rol
+- **WHEN** un `patient`, `doctor`, `admin` o `super_admin` activo envía credenciales válidas a `POST /api/v1/auth/login`
+- **THEN** el sistema responde `200` con el token Sanctum, `user.role` y `user.tenant` (no nulo para `admin`/`doctor`, nulo para `patient`/`super_admin`)
 
-#### Scenario: Email duplicado dentro de la misma clínica
-- **WHEN** un visitante intenta registrarse con un email ya existente en el mismo tenant
-- **THEN** el sistema responde `422` con error en el campo `email`
+#### Scenario: Bloqueo de login a staff de clínica suspendida
+- **WHEN** un `admin` o `doctor` perteneciente a una clínica `suspended` intenta iniciar sesión en `POST /api/v1/auth/login`
+- **THEN** el sistema responde `403` con código `TENANT_SUSPENDED` sin emitir token
 
-### Requirement: Control de acceso por rol y pertenencia al tenant
-El sistema MUST validar en toda ruta autenticada tenant-scoped que el usuario autenticado pertenezca al tenant resuelto en el request (`EnsureTenantMatch`), además de las validaciones de rol y Policies.
+### Requirement: Registro global de pacientes
+El sistema SHALL permitir el registro público de pacientes (`POST /api/v1/auth/register`) sin seleccionar clínica, creando una cuenta global (`users.tenant_id = NULL`, `patients.tenant_id = NULL`) con `email` y `document_number` únicos globales.
 
-#### Scenario: Uso de token del Tenant A contra el Tenant B
-- **WHEN** un usuario autenticado con un token emitido para `clinica-norte` realiza una petición enviando `X-Tenant-Slug: clinica-sur`
-- **THEN** el sistema rechaza la petición con `403` y código `TENANT_MISMATCH`
-
-### Requirement: Inicio de sesión central para `super_admin`
-El sistema SHALL exponer `POST /api/v1/central/auth/login` para autenticar exclusivamente usuarios con rol `super_admin` (`tenant_id IS NULL`) sin requerir encabezado ni subdominio de tenant.
-
-#### Scenario: Login de `super_admin`
-- **WHEN** un `super_admin` activo envía credenciales válidas a `POST /api/v1/central/auth/login`
-- **THEN** el sistema responde `200` con el token Sanctum y `role: super_admin`
-
-#### Scenario: Usuario de clínica intenta login central
-- **WHEN** un usuario con `tenant_id` no nulo intenta autenticarse en `POST /api/v1/central/auth/login`
-- **THEN** el sistema responde `403` sin emitir token
+#### Scenario: Registro global exitoso
+- **WHEN** un visitante envía datos válidos a `POST /api/v1/auth/register` sin header de tenant
+- **THEN** el sistema crea el usuario `patient` y su perfil global y responde `201` con token y usuario
