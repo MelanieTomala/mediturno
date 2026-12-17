@@ -1,217 +1,113 @@
 services:
   db:
     image: postgres:16-alpine
-    restart: unless-stopped
+    container_name: mediturno-db
     env_file:
-      - path: ./.env
-        required: false
-    expose:
-      - "5432"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
-    networks:
-      - backend-net
+      - .env
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-mediturno}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mediturno}
-      POSTGRES_DB: ${POSTGRES_DB:-mediturno}
       TZ: America/Guayaquil
       PGTZ: America/Guayaquil
+    expose:
+      - "5432"
     volumes:
-      - mediturno-pgdata:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - mediturno_internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mediturno} -d ${POSTGRES_DB:-mediturno}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
+      start_period: 5s
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-mediturno_redis_change_me}"]
-    restart: unless-stopped
+    container_name: mediturno-redis
     env_file:
-      - path: ./.env
-        required: false
+      - .env
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\""]
     expose:
       - "6379"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - SETGID
-      - SETUID
-    networks:
-      - backend-net
     volumes:
-      - mediturno-redisdata:/data
+      - redis_data:/data
+    networks:
+      - mediturno_internal
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"${REDIS_PASSWORD:-mediturno_redis_change_me}\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
+      start_period: 5s
+    restart: unless-stopped
 
-  backend:
-    image: mediturno-backend:latest
+  api:
     build:
       context: .
       dockerfile: docker/backend/Dockerfile
-    restart: unless-stopped
+    image: mediturno-api:hardened
+    container_name: mediturno-api
     env_file:
-      - path: ./.env
-        required: false
-    expose:
-      - "9000"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
+      - .env
+    ports:
+      - "8080:8080"
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
     networks:
-      - backend-net
-      - frontend-net
-    environment:
-      APP_NAME: MediTurno
-      APP_ENV: ${APP_ENV:-production}
-      APP_DEBUG: ${APP_DEBUG:-false}
-      APP_KEY: ${APP_KEY:-}
-      APP_URL: http://localhost:${APP_PORT:-8080}
-      FRONTEND_URL: http://localhost:${APP_PORT:-8080}
-      APP_TIMEZONE: America/Guayaquil
-      LOG_CHANNEL: stderr
-      DB_CONNECTION: pgsql
-      DB_HOST: db
-      DB_PORT: 5432
-      DB_DATABASE: ${POSTGRES_DB:-mediturno}
-      DB_USERNAME: ${POSTGRES_USER:-mediturno}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-mediturno}
-      CACHE_STORE: ${CACHE_STORE:-redis}
-      QUEUE_CONNECTION: ${QUEUE_CONNECTION:-redis}
-      SESSION_DRIVER: array
-      REDIS_CLIENT: phpredis
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-mediturno_redis_change_me}
-      RUN_MIGRATIONS: "true"
-      RUN_SEEDERS: ${RUN_SEEDERS:-true}
-    volumes:
-      - mediturno-backend-storage:/var/www/html/storage
+      - mediturno_internal
     healthcheck:
-      test: ["CMD-SHELL", "SCRIPT_NAME=/index.php SCRIPT_FILENAME=/var/www/html/public/index.php REQUEST_METHOD=GET REQUEST_URI=/api/v1/health cgi-fcgi -bind -connect 127.0.0.1:9000 | grep -q '\"status\":\"ok\"'"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/v1/health > /dev/null || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 12
-      start_period: 20s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
 
   worker:
-    image: mediturno-backend:latest
     build:
       context: .
       dockerfile: docker/backend/Dockerfile
-    command: ["php", "artisan", "queue:work", "redis", "--sleep=3", "--tries=3", "--timeout=90"]
-    restart: unless-stopped
+    image: mediturno-api:hardened
+    container_name: mediturno-worker
+    command: ["worker"]
     env_file:
-      - path: ./.env
-        required: false
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
+      - .env
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-      backend:
+      api:
         condition: service_healthy
     networks:
-      - backend-net
-    environment:
-      APP_NAME: MediTurno
-      APP_ENV: ${APP_ENV:-production}
-      APP_DEBUG: ${APP_DEBUG:-false}
-      APP_KEY: ${APP_KEY:-}
-      APP_URL: http://localhost:${APP_PORT:-8080}
-      FRONTEND_URL: http://localhost:${APP_PORT:-8080}
-      APP_TIMEZONE: America/Guayaquil
-      LOG_CHANNEL: stderr
-      DB_CONNECTION: pgsql
-      DB_HOST: db
-      DB_PORT: 5432
-      DB_DATABASE: ${POSTGRES_DB:-mediturno}
-      DB_USERNAME: ${POSTGRES_USER:-mediturno}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-mediturno}
-      CACHE_STORE: ${CACHE_STORE:-redis}
-      QUEUE_CONNECTION: ${QUEUE_CONNECTION:-redis}
-      SESSION_DRIVER: array
-      REDIS_CLIENT: phpredis
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-mediturno_redis_change_me}
-      RUN_MIGRATIONS: "false"
-      RUN_SEEDERS: "false"
-    volumes:
-      - mediturno-backend-storage:/var/www/html/storage
-    healthcheck:
-      test: ["CMD-SHELL", "pgrep -f 'artisan queue:work' >/dev/null || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 15s
+      - mediturno_internal
+    restart: unless-stopped
 
   frontend:
     build:
       context: .
       dockerfile: docker/frontend/Dockerfile
       args:
-        VITE_API_URL: /api/v1
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp
-      - /var/cache/nginx
-      - /var/run
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8080/api/v1}
+    image: mediturno-frontend:hardened
+    container_name: mediturno-frontend
+    ports:
+      - "5173:8080"
     depends_on:
-      backend:
+      api:
         condition: service_healthy
     networks:
-      - frontend-net
-    ports:
-      - "${APP_PORT:-8080}:8080"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
+      - mediturno_internal
+    restart: unless-stopped
 
 networks:
-  backend-net:
-    driver: bridge
-    internal: true
-  frontend-net:
+  mediturno_internal:
     driver: bridge
 
 volumes:
-  mediturno-pgdata:
-  mediturno-redisdata:
-  mediturno-backend-storage:
+  postgres_data:
+  redis_data:
