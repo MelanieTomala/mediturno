@@ -5,6 +5,8 @@ namespace App\Modules\Notifications\Services;
 use App\Models\Appointment;
 use App\Models\Notification;
 use App\Models\User;
+use App\Modules\Notifications\Jobs\SendAppointmentNotificationJob;
+use App\Modules\Tenancy\Services\TenantContext;
 use App\Modules\Tenancy\Services\TenantSettingsResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -15,10 +17,11 @@ class NotificationService
 {
     public function __construct(
         private readonly TenantSettingsResolver $settings,
+        private readonly TenantContext $tenantContext,
     ) {}
 
     /**
-     * Persists in-app notifications for both the patient and the doctor involved in an appointment event.
+     * Dispatches an asynchronous job to persist notifications for both the patient and doctor.
      * Failures are logged and never propagated so appointment transactions are never blocked.
      *
      * @param  array<string, mixed>  $extraData
@@ -26,6 +29,32 @@ class NotificationService
     public function notifyAppointmentEvent(Appointment $appointment, string $type, array $extraData = []): void
     {
         try {
+            SendAppointmentNotificationJob::dispatch($appointment->id, $type, $extraData);
+        } catch (Throwable $e) {
+            Log::error('Failed to dispatch appointment notification job.', [
+                'appointment_id' => $appointment->id,
+                'type' => $type,
+                'exception' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Persists in-app notifications for an appointment event (invoked by the queue worker).
+     *
+     * @param  array<string, mixed>  $extraData
+     */
+    public function persistAppointmentEvent(int $appointmentId, string $type, array $extraData = []): int
+    {
+        $appointment = Appointment::withoutTenantScope()
+            ->with('tenant:id,name,slug,timezone,status,settings')
+            ->find($appointmentId);
+
+        if ($appointment === null || $appointment->tenant === null) {
+            return 0;
+        }
+
+        return $this->tenantContext->runFor($appointment->tenant, function () use ($appointment, $type, $extraData): int {
             $appointment->loadMissing([
                 'patient.user:id,name',
                 'doctor.user:id,name',
@@ -41,6 +70,7 @@ class NotificationService
                 'doctor' => $appointment->doctor?->user?->name,
                 'patient' => $appointment->patient?->user?->name,
                 'specialty' => $appointment->specialty?->name,
+                'tenant' => $appointment->tenant?->name,
                 ...$extraData,
             ];
 
@@ -49,6 +79,8 @@ class NotificationService
                 $appointment->doctor?->user_id,
             ], static fn (?int $id): bool => $id !== null);
 
+            $created = 0;
+
             foreach ($recipientIds as $userId) {
                 Notification::create([
                     'tenant_id' => $appointment->tenant_id,
@@ -56,14 +88,11 @@ class NotificationService
                     'type' => $type,
                     'data' => $data,
                 ]);
+                $created++;
             }
-        } catch (Throwable $e) {
-            Log::error('Failed to persist appointment notifications.', [
-                'appointment_id' => $appointment->id,
-                'type' => $type,
-                'exception' => $e->getMessage(),
-            ]);
-        }
+
+            return $created;
+        });
     }
 
     /**
