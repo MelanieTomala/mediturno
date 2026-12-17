@@ -13,6 +13,7 @@ use App\Modules\Specialties\Controllers\SpecialtyController;
 use App\Modules\Tenancy\Controllers\CentralAuthController;
 use App\Modules\Tenancy\Controllers\CentralTenantController;
 use App\Modules\Tenancy\Controllers\TenantController;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -25,12 +26,26 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::prefix('v1')->group(function () {
-    Route::get('/health', fn () => response()->json([
-        'status' => 'ok',
-        'app' => config('app.name'),
-        'timezone' => config('app.timezone'),
-        'time' => now()->toIso8601String(),
-    ]));
+    Route::get('/health', function () {
+        $payload = [
+            'status' => 'ok',
+            'app' => config('app.name'),
+            'timezone' => config('app.timezone'),
+            'time' => now()->toIso8601String(),
+            'database' => 'ok',
+        ];
+
+        try {
+            DB::connection()->getPdo();
+        } catch (\Throwable) {
+            $payload['status'] = 'degraded';
+            $payload['database'] = 'error';
+
+            return response()->json($payload, 503);
+        }
+
+        return response()->json($payload);
+    });
 
     // Public list of active clinics for marketplace filtering
     Route::get('/tenants', [TenantController::class, 'index']);

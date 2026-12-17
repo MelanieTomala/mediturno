@@ -1,84 +1,87 @@
 # MediTurno
 
-Aplicación web para la gestión y reserva de citas médicas, con catálogo público, portal de pacientes, agenda médica, panel administrativo y notificaciones en tiempo real.
+Aplicación web multi-tenant para la gestión y reserva de citas médicas, con catálogo público, portal de pacientes, agenda médica, panel administrativo por clínica, panel central de plataforma y notificaciones.
 
 ## Stack
 
 - **Frontend:** React 18, Vite, React Router, TanStack Query, Axios, React Hook Form + Zod (`frontend/`)
-- **Backend:** Laravel 13 (PHP 8.4), API REST `/api/v1` + Laravel Sanctum (`backend/`)
-- **Base de datos:** PostgreSQL 16 (`America/Guayaquil`, puerto host `55432`)
-- **Contenedores:** Docker Compose (`db`, `backend` en `8080`, `frontend` en `5173`)
-- **Pruebas:** PHPUnit (81 tests en `mediturno_test`) y Vitest + React Testing Library + MSW (24 tests)
+- **Backend:** Laravel 13 (PHP 8.4 + PHP-FPM), API REST `/api/v1` + Laravel Sanctum (`backend/`)
+- **Proxy inverso:** Nginx unprivileged (`nginxinc/nginx-unprivileged:1.27-alpine`) sirviendo la SPA y enrutando `/api/*` por FastCGI
+- **Base de datos:** PostgreSQL 16 (`America/Guayaquil`, aislada en red interna Docker)
+- **Contenedores:** Docker Compose (`db`, `backend`, `frontend`)
+- **Pruebas:** PHPUnit y Vitest + React Testing Library + MSW
 
 ## Estructura
 
 ```text
 .
 ├── backend/            # API REST en Laravel (arquitectura monolítica modular)
-├── frontend/           # SPA en React 18 + Vite (público, paciente, médico y admin)
-├── docker/             # Dockerfiles y scripts de inicialización (PostgreSQL, backend, frontend)
+├── frontend/           # SPA en React 18 + Vite (público, paciente, médico, admin y central)
+├── docker/             # Dockerfiles multi-stage, PHP-FPM, OPcache, Nginx y scripts de arranque
 ├── docs/               # Requisitos, casos de uso, modelo de datos y contrato de API
-├── openspec/           # Especificaciones OpenSpec y listas de tareas completadas
+├── openspec/           # Especificaciones OpenSpec y listas de tareas
+├── .env.example        # Variables de entorno para Docker Compose
 ├── docker-compose.yml
 └── README.md
 ```
 
-## Puesta en marcha con Docker Compose (recomendado)
+## Puesta en marcha con Docker Compose (un solo comando)
 
-Levanta PostgreSQL, la API Laravel y el frontend React listos para usar:
+Levanta PostgreSQL, ejecuta las migraciones, aplica los seeds de demostración de forma idempotente (solo cuando la base está vacía) y expone la aplicación completa tras un único punto de entrada:
 
 ```powershell
-# 1. Construir y levantar los 3 servicios (db, backend y frontend)
 docker compose up --build -d
-
-# 2. Poblar la base de datos con los datos de demostración
-docker compose exec backend php artisan migrate:fresh --seed
 ```
 
-Servicios disponibles:
-
-- **Frontend:** http://localhost:5173
-- **API Backend:** http://localhost:8080/api/v1/health
-- **PostgreSQL:** `localhost:55432` (usuario/clave/BD: `mediturno`, BD de pruebas: `mediturno_test`)
-
-Para detener el stack:
+Opcionalmente, si desea personalizar puerto, credenciales o desactivar los seeds automáticos, copie `.env.example` a `.env` antes de ejecutar el comando anterior:
 
 ```powershell
-docker compose down
+Copy-Item .env.example .env
 ```
+
+Accesos disponibles (puerto por defecto `8080`, configurable mediante `APP_PORT`):
+
+- **Aplicación web (SPA):** http://localhost:8080
+- **Health check de la API (incluye verificación de BD):** http://localhost:8080/api/v1/health
+- **Health check del proxy Nginx:** http://localhost:8080/healthz
+
+### Verificación y reinicio
+
+```powershell
+# Verificar estado y healthchecks de los 3 contenedores
+docker compose ps
+
+# Comprobar salud de la API y conexión a PostgreSQL
+Invoke-RestMethod http://localhost:8080/api/v1/health
+
+# Detener el stack conservando los datos
+docker compose down
+
+# Reiniciar desde cero (elimina volúmenes y vuelve a migrar/sembrar)
+docker compose down -v
+docker compose up --build -d
+```
+
+## Arquitectura endurecida en Docker
+
+- **Imágenes multi-stage sin root:** el backend compila extensiones PHP en `ext-builder`, instala dependencias de producción en `vendor` y ejecuta PHP-FPM 8.4 como usuario no root `appuser` (UID 1000) con OPcache habilitado; el frontend compila con Node 22 y sirve archivos estáticos con `nginxinc/nginx-unprivileged:1.27-alpine` en modo de sistema de archivos de solo lectura (`read_only: true`).
+- **Aislamiento de red y puerto único:** PostgreSQL vive exclusivamente en la red interna `backend-net` (`internal: true`) sin ningún puerto expuesto al host. El backend no expone puertos al host. Solo `frontend` (Nginx) publica `${APP_PORT:-8080}:8080` en `frontend-net`.
+- **Sin Redis por diseño:** la aplicación no utiliza Redis (caché, sesiones y colas no dependen de Redis), por lo que no se despliegan servicios innecesarios.
+- **Resiliencia y seguridad de contenedores:** `restart: unless-stopped`, `security_opt: ["no-new-privileges:true"]`, reducción de capacidades Linux (`cap_drop: ["ALL"]`) y healthchecks reales en los tres servicios (`pg_isready`, `cgi-fcgi` sobre `/api/v1/health` y `wget` sobre `/healthz`) con `depends_on` condicionado a `service_healthy`.
+- **Arranque inmutable e idempotente:** sin montajes bind del código fuente en producción, sin instalación de dependencias en tiempo de ejecución y con persistencia automática de `APP_KEY` en el volumen de almacenamiento del backend si no se proporciona por variable de entorno.
 
 ## Cuentas de demostración
 
-Disponibles tras ejecutar `php artisan migrate:fresh --seed` (contraseña para todas: `password`):
+Disponibles automáticamente tras el primer arranque (contraseña para todas: `password`):
 
-| Rol | Correo | Contraseña |
-|-----|--------|------------|
-| Administrador | `admin@mediturno.test` | `password` |
-| Médico | `doctor@mediturno.test` | `password` |
-| Paciente | `patient@mediturno.test` | `password` |
-
-## Desarrollo local (sin contenedores de app)
-
-Si prefieres ejecutar PHP y Node directamente en tu equipo usando solo PostgreSQL en Docker:
-
-```powershell
-# 1. Levantar solo PostgreSQL
-docker compose up -d db
-
-# 2. Backend
-cd backend
-composer install
-Copy-Item .env.example .env
-php artisan key:generate
-php artisan migrate:fresh --seed
-php artisan serve --port=8080
-
-# 3. Frontend (en otra terminal)
-cd frontend
-npm install
-Copy-Item .env.example .env
-npm run dev
-```
+| Rol | Clínica / Alcance | Correo | Contraseña |
+|-----|-------------------|--------|------------|
+| Super Admin | Plataforma central | `superadmin@mediturno.test` | `password` |
+| Paciente | Global (ambas clínicas) | `patient@mediturno.test` | `password` |
+| Administrador | Clínica MediTurno Norte | `admin@mediturno.test` | `password` |
+| Médico | Clínica MediTurno Norte | `doctor@mediturno.test` | `password` |
+| Administrador | Clínica MediTurno Sur | `admin@clinicasur.test` | `password` |
+| Médico | Clínica MediTurno Sur | `doctor@clinicasur.test` | `password` |
 
 ## Pruebas y calidad
 
