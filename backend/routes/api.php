@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Controllers\CentralAuthController;
 use App\Modules\Tenancy\Controllers\CentralTenantController;
 use App\Modules\Tenancy\Controllers\TenantController;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -27,24 +28,36 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::get('/health', function () {
+        $healthy = true;
         $payload = [
             'status' => 'ok',
             'app' => config('app.name'),
             'timezone' => config('app.timezone'),
             'time' => now()->toIso8601String(),
             'database' => 'ok',
+            'redis' => 'skipped',
         ];
 
         try {
             DB::connection()->getPdo();
         } catch (\Throwable) {
+            $healthy = false;
             $payload['status'] = 'degraded';
             $payload['database'] = 'error';
-
-            return response()->json($payload, 503);
         }
 
-        return response()->json($payload);
+        if (config('cache.default') === 'redis' || config('queue.default') === 'redis') {
+            try {
+                Redis::connection()->ping();
+                $payload['redis'] = 'ok';
+            } catch (\Throwable) {
+                $healthy = false;
+                $payload['status'] = 'degraded';
+                $payload['redis'] = 'error';
+            }
+        }
+
+        return response()->json($payload, $healthy ? 200 : 503);
     });
 
     // Public list of active clinics for marketplace filtering
